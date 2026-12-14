@@ -1,0 +1,938 @@
+//! Sessione di analisi: engine, hop, timeline e salvataggio su file.
+
+use std::collections::{HashSet, VecDeque};
+use std::fmt::Write;
+use std::io;
+use std::net::Ipv4Addr;
+use std::path::Path;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::dns::DnsResolver;
+use crate::engine::{resolve, Command, Engine, Event};
+use crate::model::{parse_interval, HopData, PingResult, ResultCode, Sample, MAX_SAMPLES};
+use crate::probe::SocketProbe;
+
+/// Width of the plotted history, in seconds.
+pub const WINDOW_S: f64 = 600.0;
+
+/// Routes one probe result to the hop with the same TTL, if any.
+/// Like the original, only `NoReply` counts as a timeout: routers answer with
+/// `TimeExceeded` and a valid round-trip time.
+pub fn record_result(hops: &mut [HopData], r: &PingResult, t: f64) {
+    let Some(hop) = hops.iter_mut().find(|h| h.ttl == r.ttl) else {
+        return;
+    };
+    hop.record(t, (r.code != ResultCode::NoReply).then_some(r.rtt));
+}
+
+/// Traceroute in corso: il TTL appena sondato e gli hop che hanno risposto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiscoveryProgress {
+    pub current_ttl: u16,
+    pub found: usize,
+    pub max_hops: u16,
+}
+
+fn now_epoch() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Substring match ignoring ASCII case. `needle` must already be lowercase.
+// shortcut: solo ASCII case-insensitive; i nomi non-ASCII si trovano solo al caso esatto.
+fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
+    let (h, n) = (haystack.as_bytes(), needle.as_bytes());
+    n.is_empty() || (n.len() <= h.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n)))
+}
+
+/// Etichetta della sessione attiva: host, hop e vista della timeline.
+pub struct Session {
+    pub id: u64,
+    pub host: String,
+    pub interval: String,
+    pub status: String,
+    pub running: bool,
+    pub readonly: bool,
+    pub hops: Vec<HopData>,
+    pub selected: usize,
+    pub search: String,
+    pub view_end: Option<f64>,
+    pub alert: bool,
+    pub alert_loss_pct: f64,
+    pub discovery: Option<DiscoveryProgress>,
+    pub version: u64,
+    pub started_epoch: Option<u64>,
+    engine: Option<Engine>,
+    start: Option<Instant>,
+    resolve_rx: Option<Receiver<io::Result<Ipv4Addr>>>,
+    dns: Option<DnsResolver>,
+    /// Indirizzi per cui il reverse DNS è già stato chiesto: una volta per indirizzo.
+    dns_requested: HashSet<Ipv4Addr>,
+}
+
+impl Session {
+    pub fn new(id: u64) -> Self {
+        Self {
+            id,
+            host: String::new(),
+            interval: "2.5s".to_string(),
+            status: String::new(),
+            running: false,
+            readonly: false,
+            hops: Vec::new(),
+            selected: 0,
+            search: String::new(),
+            view_end: None,
+            alert: false,
+            alert_loss_pct: 5.0,
+            discovery: None,
+            // Unique per session: the lanes/minimap caches are keyed on it and shared between tabs.
+            version: id.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
+            started_epoch: None,
+            engine: None,
+            start: None,
+            resolve_rx: None,
+            dns: None,
+            dns_requested: HashSet::new(),
+        }
+    }
+
+    pub fn set_alert_threshold(&mut self, pct: f64) {
+        self.alert_loss_pct = pct;
+    }
+
+    /// Parse, socket, engine, resolve: un errore finisce in `status` e non avvia nulla.
+    pub fn start(&mut self) {
+        if self.readonly {
+            self.status = "sessione caricata: sola lettura".to_string();
+            self.running = false;
+            return;
+        }
+        let interval = match parse_interval(&self.interval) {
+            Ok(interval) => interval,
+            Err(e) => {
+                self.status = e;
+                return;
+            }
+        };
+        let probe = match SocketProbe::new() {
+            Ok(probe) => probe,
+            Err(e) => {
+                self.status = format!(
+                    "socket ICMP non disponibile ({e}): serve net.ipv4.ping_group_range che copra l'utente; il fallback con socket raw non è implementato"
+                );
+                return;
+            }
+        };
+
+        // Replacing the engine drops the previous command channel, which ends its worker.
+        self.engine = Some(Engine::spawn(probe, interval, Duration::from_secs(1)));
+        self.running = true;
+        self.status = format!("risoluzione di {}…", self.host);
+        self.dns.get_or_insert_with(DnsResolver::spawn_default);
+        self.started_epoch.get_or_insert_with(now_epoch);
+
+        let host = self.host.clone();
+        let (tx, rx) = channel();
+        self.resolve_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(resolve(&host));
+        });
+    }
+
+    pub fn stop(&mut self) {
+        self.send(Command::Stop);
+        // A resolve still in flight would otherwise start a fresh discovery.
+        self.resolve_rx = None;
+        // The worker drops the discovery without `DiscoveryDone`: clear it here.
+        self.discovery = None;
+        self.running = false;
+        self.status = "fermo".to_string();
+    }
+
+    fn send(&self, cmd: Command) {
+        if let Some(engine) = &self.engine {
+            let _ = engine.send(cmd);
+        }
+    }
+
+    pub fn elapsed(&self) -> f64 {
+        self.start.map_or(0.0, |s| s.elapsed().as_secs_f64())
+    }
+
+    /// First and last sample instant. Samples are appended in time order, so each hop
+    /// only needs its ends: the cost is O(hops), not O(samples).
+    pub fn range(&self) -> Option<(f64, f64)> {
+        let mut first = f64::INFINITY;
+        let mut last = f64::NEG_INFINITY;
+        for hop in &self.hops {
+            if let Some(sample) = hop.samples.front() {
+                first = first.min(sample.t);
+            }
+            if let Some(sample) = hop.samples.back() {
+                last = last.max(sample.t);
+            }
+        }
+        (first <= last).then_some((first, last))
+    }
+
+    pub fn window(&self) -> (f64, f64) {
+        let Some((lo, hi)) = self.range() else {
+            return (0.0, 0.0);
+        };
+        // A loaded session has no clock: "live" means the last saved sample.
+        let live = if self.readonly { hi } else { self.elapsed() };
+        let end = self.view_end.unwrap_or(live).clamp(lo, hi);
+        (end - WINDOW_S, end)
+    }
+
+    pub fn set_view(&mut self, end: f64) {
+        self.view_end = Some(end);
+    }
+
+    pub fn step_view(&mut self, delta: f64) {
+        self.view_end = Some(self.window().1 + delta);
+    }
+
+    pub fn go_live(&mut self) {
+        self.view_end = None;
+    }
+
+    /// Ultimo hop con un indirizzo: la destinazione dell'analisi.
+    pub fn target(&self) -> Option<&HopData> {
+        self.hops.iter().rev().find(|h| h.addr.is_some())
+    }
+
+    fn target_alert(&self) -> bool {
+        self.target()
+            .is_some_and(|h| h.packet_loss() > self.alert_loss_pct)
+    }
+
+    /// Indici degli hop il cui TTL, indirizzo o hostname contiene `search`.
+    pub fn visible(&self) -> Vec<usize> {
+        let needle = self.search.to_lowercase();
+        let mut text = String::new();
+        let mut visible = Vec::new();
+        for (i, hop) in self.hops.iter().enumerate() {
+            if needle.is_empty() {
+                visible.push(i);
+                continue;
+            }
+            text.clear();
+            let _ = write!(text, "{}", hop.ttl);
+            let mut hit = contains_ignore_case(&text, &needle);
+            if !hit {
+                if let Some(addr) = hop.addr {
+                    text.clear();
+                    let _ = write!(text, "{addr}");
+                    hit = contains_ignore_case(&text, &needle);
+                }
+            }
+            if !hit {
+                hit = hop
+                    .hostname
+                    .as_deref()
+                    .is_some_and(|n| contains_ignore_case(n, &needle));
+            }
+            if hit {
+                visible.push(i);
+            }
+        }
+        visible
+    }
+
+    /// Drena engine, risoluzione e reverse DNS; `true` se qualcosa è cambiato.
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
+
+        let mut events = Vec::new();
+        if let Some(engine) = &self.engine {
+            while let Ok(event) = engine.rx.try_recv() {
+                events.push(event);
+            }
+        }
+        if !events.is_empty() {
+            changed = true;
+        }
+        for event in events {
+            self.on_event(event);
+        }
+
+        changed |= self.poll_resolve();
+        changed |= self.poll_dns();
+
+        let alert = self.target_alert();
+        if alert != self.alert {
+            self.alert = alert;
+            changed = true;
+        }
+        changed
+    }
+
+    fn poll_resolve(&mut self) -> bool {
+        let Some(rx) = &self.resolve_rx else {
+            return false;
+        };
+        let received = match rx.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => return false,
+        };
+        self.resolve_rx = None;
+        match received {
+            Ok(addr) => self.discover(addr),
+            Err(e) => {
+                self.running = false;
+                self.status = format!("risoluzione fallita: {e}");
+            }
+        }
+        true
+    }
+
+    fn discover(&mut self, addr: Ipv4Addr) {
+        self.hops.clear();
+        self.start = Some(Instant::now());
+        // The samples restart from 0: the session's epoch restarts with them.
+        self.started_epoch = Some(now_epoch());
+        // Hops are recreated without hostnames: ask again (the resolver answers from its cache).
+        self.dns_requested.clear();
+        self.status = format!("scoperta del percorso verso {addr}…");
+        self.discovery = Some(DiscoveryProgress {
+            current_ttl: 1,
+            found: 0,
+            max_hops: 64,
+        });
+        self.send(Command::Discover {
+            addr,
+            max_hops: 64,
+            timeout: Duration::from_secs(1),
+        });
+    }
+
+    fn poll_dns(&mut self) -> bool {
+        let Some(dns) = &self.dns else {
+            return false;
+        };
+        let mut changed = false;
+        for hop in &self.hops {
+            let Some(addr) = hop.addr else { continue };
+            if hop.hostname.is_some() {
+                continue;
+            }
+            if self.dns_requested.insert(addr) {
+                dns.request(addr);
+            }
+        }
+        while let Some((addr, name)) = dns.try_recv() {
+            for hop in self.hops.iter_mut().filter(|h| h.addr == Some(addr)) {
+                hop.set_hostname(name.clone());
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    fn on_event(&mut self, event: Event) {
+        match event {
+            Event::Result(r) => {
+                let t = self.elapsed();
+                record_result(&mut self.hops, &r, t);
+                self.version += 1;
+            }
+            Event::RouteHop { ttl, addr } => {
+                self.hops.push(HopData::new(ttl, addr));
+                if let Some(progress) = &mut self.discovery {
+                    progress.current_ttl = ttl;
+                    progress.found = self.hops.iter().filter(|h| h.addr.is_some()).count();
+                }
+            }
+            Event::DiscoveryDone => {
+                self.discovery = None;
+                // The hop set is final now, so this is the one place the preset is clamped.
+                if !self.hops.is_empty() {
+                    self.selected = self.selected.min(self.hops.len() - 1);
+                }
+                if !self.running {
+                    return;
+                }
+                let mut targets = 0;
+                for hop in &self.hops {
+                    if let Some(addr) = hop.addr {
+                        self.send(Command::AddTarget { addr, ttl: hop.ttl });
+                        targets += 1;
+                    }
+                }
+                // Hops without an address are not pingable: no targets means nothing to run.
+                if targets == 0 {
+                    self.running = false;
+                    self.status = "nessun hop ha risposto".to_string();
+                    return;
+                }
+                self.send(Command::Start);
+                self.status = format!("in corso ({})", self.host);
+            }
+            Event::Error(e) => self.status = format!("errore: {e}"),
+        }
+    }
+
+    pub fn to_saved(&self) -> SavedSession {
+        SavedSession {
+            host: self.host.clone(),
+            interval: self.interval.clone(),
+            started_epoch: self.started_epoch.unwrap_or(0),
+            hops: self
+                .hops
+                .iter()
+                .map(|hop| SavedHop {
+                    ttl: hop.ttl,
+                    addr: hop.addr.map(|a| a.to_string()),
+                    hostname: hop.hostname.clone(),
+                    replies: hop.replies,
+                    timeouts: hop.timeouts,
+                    min: hop.min,
+                    max: hop.max,
+                    avg: hop.avg,
+                    last: hop.last,
+                    jitter: hop.jitter,
+                    samples: hop.samples.iter().map(|s| (s.t, s.rtt)).collect(),
+                })
+                .collect(),
+        }
+    }
+
+    pub fn from_saved(id: u64, saved: SavedSession) -> Self {
+        let mut session = Self::new(id);
+        session.host = saved.host;
+        session.interval = saved.interval;
+        session.started_epoch = Some(saved.started_epoch);
+        session.readonly = true;
+        session.status = "sessione caricata".to_string();
+        session.hops = saved
+            .hops
+            .iter()
+            .map(|hop| {
+                let mut data = HopData::new(hop.ttl, hop.addr.as_deref().and_then(|a| a.parse().ok()));
+                data.hostname = hop.hostname.clone();
+                data.replies = hop.replies;
+                data.timeouts = hop.timeouts;
+                data.min = hop.min;
+                data.max = hop.max;
+                data.avg = hop.avg;
+                data.last = hop.last;
+                data.jitter = hop.jitter;
+                // The file is untrusted: drop non-finite instants and keep the ring buffer bound.
+                data.samples = hop
+                    .samples
+                    .iter()
+                    .filter(|(t, _)| t.is_finite())
+                    .map(|&(t, rtt)| Sample { t, rtt })
+                    .collect::<VecDeque<Sample>>();
+                let excess = data.samples.len().saturating_sub(MAX_SAMPLES);
+                data.samples.drain(..excess);
+                data
+            })
+            .collect();
+        session.alert = session.target_alert();
+        session
+    }
+}
+
+/// Una sessione come viene scritta su disco.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedSession {
+    pub host: String,
+    pub interval: String,
+    pub started_epoch: u64,
+    pub hops: Vec<SavedHop>,
+}
+
+/// Un hop come viene scritto su disco.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedHop {
+    pub ttl: u16,
+    pub addr: Option<String>,
+    pub hostname: Option<String>,
+    pub replies: u64,
+    pub timeouts: u64,
+    pub min: f64,
+    pub max: f64,
+    pub avg: f64,
+    pub last: f64,
+    pub jitter: f64,
+    pub samples: Vec<(f64, Option<f64>)>,
+}
+
+pub fn write_saved(saved: &SavedSession, path: &Path) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text = serde_json::to_string_pretty(saved).map_err(io::Error::other)?;
+    std::fs::write(path, text)
+}
+
+pub fn read_saved(path: &Path) -> io::Result<SavedSession> {
+    let text = std::fs::read_to_string(path)?;
+    serde_json::from_str(&text)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dns::DnsResolver;
+    use crate::model::MAX_SAMPLES;
+    use std::path::PathBuf;
+    use std::time::{Instant, SystemTime};
+
+    #[test]
+    fn record_result_routes_to_matching_hop() {
+        let mut hops = vec![
+            HopData::new(1, None),
+            HopData::new(2, Some(Ipv4Addr::new(127, 0, 0, 1))),
+        ];
+        let ok = PingResult {
+            sample: 1,
+            code: ResultCode::Ok,
+            addr: Ipv4Addr::new(127, 0, 0, 1),
+            request_time: SystemTime::now(),
+            rtt: 0.012,
+            ttl: 2,
+        };
+        record_result(&mut hops, &ok, 1.0);
+        assert_eq!(hops[1].replies, 1);
+        let lost = PingResult {
+            code: ResultCode::NoReply,
+            ttl: 2,
+            ..ok.clone()
+        };
+        record_result(&mut hops, &lost, 2.0);
+        assert_eq!(hops[1].timeouts, 1);
+        let unknown = PingResult { ttl: 9, ..ok };
+        record_result(&mut hops, &unknown, 3.0);
+        assert_eq!(hops[0].samples.len(), 0);
+
+        // A router answering with TimeExceeded still carries a round-trip time.
+        let exceeded = PingResult {
+            sample: 2,
+            code: ResultCode::TimeExceeded,
+            addr: Ipv4Addr::new(127, 0, 0, 1),
+            request_time: SystemTime::now(),
+            rtt: 0.020,
+            ttl: 2,
+        };
+        record_result(&mut hops, &exceeded, 4.0);
+        assert_eq!(hops[1].replies, 2);
+        assert_eq!(hops[1].timeouts, 1);
+    }
+
+    #[test]
+    fn selection_preset_survives_partial_discovery() {
+        let mut s = Session::new(1);
+        s.selected = 5;
+        s.running = true;
+        for ttl in 1..=3 {
+            s.on_event(Event::RouteHop { ttl, addr: None });
+        }
+        // Discovery is still in flight: the preset must not collapse to the hops seen so far.
+        assert_eq!(s.selected, 5);
+
+        s.on_event(Event::DiscoveryDone);
+        assert_eq!(s.selected, 2);
+    }
+
+    #[test]
+    fn selection_preset_is_kept_when_hops_are_enough() {
+        let mut s = Session::new(1);
+        s.selected = 2;
+        s.running = true;
+        for ttl in 1..=5 {
+            s.on_event(Event::RouteHop { ttl, addr: None });
+        }
+        s.on_event(Event::DiscoveryDone);
+        assert_eq!(s.selected, 2);
+    }
+
+    #[test]
+    fn discovery_without_pingable_hops_stops_the_run() {
+        // (a) resolve succeeded but the first send failed: zero hops.
+        let mut s = Session::new(1);
+        s.running = true;
+        s.on_event(Event::DiscoveryDone);
+        assert!(!s.running);
+        assert!(!s.status.starts_with("in corso"), "{}", s.status);
+
+        // (b) every hop is silent: hops but zero targets.
+        let mut s = Session::new(1);
+        s.running = true;
+        for ttl in 1..=64 {
+            s.on_event(Event::RouteHop { ttl, addr: None });
+        }
+        s.on_event(Event::DiscoveryDone);
+        assert!(!s.running);
+        assert!(!s.status.starts_with("in corso"), "{}", s.status);
+    }
+
+    #[test]
+    fn stop_cancels_pending_resolve_and_discovery() {
+        let mut s = Session::new(1);
+        let (_tx, rx) = channel();
+        s.resolve_rx = Some(rx);
+        s.running = true;
+
+        s.stop();
+        assert!(s.resolve_rx.is_none());
+        assert!(!s.running);
+
+        s.hops.push(HopData::new(1, Some(Ipv4Addr::new(192, 168, 0, 1))));
+        s.on_event(Event::DiscoveryDone);
+        assert_eq!(s.status, "fermo");
+    }
+
+    #[test]
+    fn invalid_interval_starts_nothing() {
+        let mut s = Session::new(1);
+        s.interval = "abc".to_string();
+        s.start();
+        assert!(!s.running);
+        assert!(!s.status.is_empty());
+        assert!(!s.poll());
+        assert!(s.hops.is_empty());
+    }
+
+    #[test]
+    fn window_follows_live_and_clamps_to_range() {
+        let mut s = Session::new(1);
+        let mut hop = HopData::new(1, Some(Ipv4Addr::LOCALHOST));
+        hop.record(0.0, Some(0.010));
+        hop.record(900.0, Some(0.020));
+        s.hops.push(hop);
+        s.start = Instant::now().checked_sub(Duration::from_secs(900));
+
+        s.go_live();
+        assert_eq!(s.window(), (300.0, 900.0));
+
+        s.set_view(-50.0);
+        assert_eq!(s.window().1, 0.0);
+
+        s.set_view(5000.0);
+        assert_eq!(s.window().1, 900.0);
+    }
+
+    #[test]
+    fn visible_filters_by_search() {
+        let mut s = Session::new(1);
+        let mut router = HopData::new(1, Some(Ipv4Addr::new(192, 168, 1, 1)));
+        router.set_hostname("router.local".to_string());
+        let mut switch = HopData::new(2, Some(Ipv4Addr::new(192, 168, 1, 2)));
+        switch.set_hostname("switch.local".to_string());
+        let host = HopData::new(3, Some(Ipv4Addr::new(8, 8, 8, 8)));
+        s.hops = vec![router, switch, host];
+
+        s.search = "ROUTER".to_string();
+        assert_eq!(s.visible(), vec![0]);
+    }
+
+    #[test]
+    fn alert_fires_above_threshold() {
+        let mut s = Session::new(1);
+        s.hops.push(HopData::new(1, Some(Ipv4Addr::new(192, 168, 1, 1))));
+        let mut target = HopData::new(2, Some(Ipv4Addr::new(8, 8, 8, 8)));
+        for i in 0..10 {
+            let rtt = (i != 0).then_some(0.010);
+            target.record(i as f64, rtt);
+        }
+        s.hops.push(target);
+
+        assert!(s.poll());
+        assert!(s.alert);
+
+        // Same hop, now without losses.
+        s.hops[1].timeouts = 0;
+        s.hops[1].replies = 10;
+        assert!(s.poll());
+        assert!(!s.alert);
+    }
+
+    #[test]
+    fn saved_roundtrip_keeps_hops_and_samples() {
+        let mut s = Session::new(7);
+        s.host = "example.com".to_string();
+        s.interval = "1s".to_string();
+        s.started_epoch = Some(1_700_000_000);
+        let mut router = HopData::new(1, Some(Ipv4Addr::new(192, 168, 1, 1)));
+        router.set_hostname("router.local".to_string());
+        router.record(0.0, Some(0.010));
+        router.record(1.0, None);
+        s.hops.push(router);
+        s.hops.push(HopData::new(2, Some(Ipv4Addr::new(8, 8, 8, 8))));
+
+        let path = PathBuf::from(format!(
+            "/tmp/opencode/pingnoo-session-roundtrip-{}.json",
+            std::process::id()
+        ));
+        write_saved(&s.to_saved(), &path).expect("write");
+        let loaded = Session::from_saved(9, read_saved(&path).expect("read"));
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(loaded.id, 9);
+        assert_eq!(loaded.host, "example.com");
+        assert_eq!(loaded.interval, "1s");
+        assert_eq!(loaded.started_epoch, Some(1_700_000_000));
+        assert_eq!(loaded.hops.len(), 2);
+        assert_eq!(loaded.hops[0].ttl, 1);
+        assert_eq!(loaded.hops[0].addr, Some(Ipv4Addr::new(192, 168, 1, 1)));
+        assert_eq!(loaded.hops[0].hostname.as_deref(), Some("router.local"));
+        assert_eq!(loaded.hops[0].replies, 1);
+        assert_eq!(loaded.hops[0].timeouts, 1);
+        assert_eq!(loaded.hops[0].last, 0.010);
+        assert_eq!(loaded.hops[0].min, 0.010);
+        assert_eq!(loaded.hops[0].max, 0.010);
+        assert_eq!(loaded.hops[0].samples.len(), 2);
+        assert_eq!(loaded.hops[1].addr, Some(Ipv4Addr::new(8, 8, 8, 8)));
+        assert_eq!(loaded.hops[1].samples.len(), 0);
+    }
+
+    #[test]
+    fn loaded_session_is_readonly_and_navigable() {
+        let saved = SavedSession {
+            host: "example.com".to_string(),
+            interval: "1s".to_string(),
+            started_epoch: 1_700_000_000,
+            hops: vec![SavedHop {
+                ttl: 1,
+                addr: Some("192.168.1.1".to_string()),
+                hostname: None,
+                replies: 2,
+                timeouts: 0,
+                min: 0.010,
+                max: 0.020,
+                avg: 0.015,
+                last: 0.020,
+                jitter: 0.010,
+                samples: vec![(0.0, Some(0.010)), (10.0, Some(0.020))],
+            }],
+        };
+        let mut loaded = Session::from_saved(3, saved);
+        assert!(loaded.readonly);
+        assert!(!loaded.running);
+        assert!(loaded.engine.is_none());
+        assert!(!loaded.poll());
+
+        loaded.set_view(5.0);
+        assert_eq!(loaded.window().1, 5.0);
+    }
+
+    fn saved_hop(ttl: u16, addr: Option<&str>, samples: Vec<(f64, Option<f64>)>) -> SavedHop {
+        SavedHop {
+            ttl,
+            addr: addr.map(str::to_string),
+            hostname: None,
+            replies: 0,
+            timeouts: 0,
+            min: -1.0,
+            max: -1.0,
+            avg: -1.0,
+            last: -1.0,
+            jitter: -1.0,
+            samples,
+        }
+    }
+
+    fn empty_saved() -> SavedSession {
+        SavedSession {
+            host: "example.com".to_string(),
+            interval: "1s".to_string(),
+            started_epoch: 0,
+            hops: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn start_on_loaded_session_keeps_it_readonly() {
+        let saved = SavedSession {
+            host: "example.com".to_string(),
+            interval: "1s".to_string(),
+            started_epoch: 1_700_000_000,
+            hops: vec![SavedHop {
+                ttl: 1,
+                addr: Some("192.168.1.1".to_string()),
+                hostname: None,
+                replies: 2,
+                timeouts: 0,
+                min: 0.010,
+                max: 0.020,
+                avg: 0.015,
+                last: 0.020,
+                jitter: 0.010,
+                samples: vec![(0.0, Some(0.010)), (10.0, Some(0.020))],
+            }],
+        };
+        let mut loaded = Session::from_saved(3, saved);
+        loaded.start();
+        assert!(loaded.readonly);
+        assert!(!loaded.running);
+        assert!(loaded.engine.is_none());
+        assert!(loaded.dns.is_none());
+        assert_eq!(loaded.hops.len(), 1);
+        assert!(loaded.status.contains("sola lettura"), "{}", loaded.status);
+        assert!(!loaded.poll());
+    }
+
+    fn poll_until(s: &mut Session, done: impl Fn(&Session) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            s.poll();
+            if done(s) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn loaded_session_window_ends_at_last_sample() {
+        let mut saved = empty_saved();
+        saved.hops = vec![saved_hop(
+            1,
+            Some("192.168.1.1"),
+            vec![(0.0, Some(0.010)), (900.0, Some(0.020))],
+        )];
+        let mut loaded = Session::from_saved(1, saved);
+        assert_eq!(loaded.view_end, None);
+        assert_eq!(loaded.window(), (300.0, 900.0));
+
+        loaded.set_view(5.0);
+        assert_eq!(loaded.window().1, 5.0);
+        loaded.go_live();
+        assert_eq!(loaded.window(), (300.0, 900.0));
+    }
+
+    #[test]
+    fn version_identifies_the_session() {
+        assert_ne!(Session::new(1).version, Session::new(2).version);
+        let loaded = Session::from_saved(7, empty_saved());
+        assert_eq!(loaded.version, Session::new(7).version);
+    }
+
+    #[test]
+    fn range_cost_does_not_grow_with_samples() {
+        let mut s = Session::new(1);
+        for ttl in 1..=64 {
+            let mut hop = HopData::new(ttl, Some(Ipv4Addr::new(192, 168, 0, 1)));
+            for i in 0..MAX_SAMPLES {
+                hop.record(i as f64, Some(0.001));
+            }
+            s.hops.push(hop);
+        }
+        let started = Instant::now();
+        for _ in 0..1000 {
+            std::hint::black_box(s.window());
+        }
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_millis(50), "{elapsed:?}");
+    }
+
+    #[test]
+    fn range_follows_the_ring_buffer() {
+        let mut s = Session::new(1);
+        let mut hop = HopData::new(1, Some(Ipv4Addr::LOCALHOST));
+        for i in 0..=MAX_SAMPLES as u32 {
+            hop.record(f64::from(i), Some(0.001));
+        }
+        s.hops.push(hop);
+        assert_eq!(s.range(), Some((1.0, MAX_SAMPLES as f64)));
+    }
+
+    #[test]
+    fn stop_clears_discovery() {
+        let mut s = Session::new(1);
+        s.discovery = Some(DiscoveryProgress {
+            current_ttl: 3,
+            found: 2,
+            max_hops: 64,
+        });
+        s.running = true;
+        s.stop();
+        assert!(s.discovery.is_none());
+    }
+
+    #[test]
+    fn restart_resets_started_epoch() {
+        let mut s = Session::new(1);
+        s.started_epoch = Some(1);
+        s.discover(Ipv4Addr::new(127, 0, 0, 1));
+        assert!(s.started_epoch.is_some_and(|e| e > 1));
+    }
+
+    #[test]
+    fn hostnames_come_back_after_restart() {
+        let mut s = Session::new(1);
+        s.hops.push(HopData::new(1, Some(Ipv4Addr::new(192, 168, 1, 1))));
+        s.dns = Some(DnsResolver::spawn(|_| Some("router.local".to_string())));
+        poll_until(&mut s, |s| s.hops[0].hostname.is_some());
+        assert_eq!(s.hops[0].hostname.as_deref(), Some("router.local"));
+
+        // Restart: the hop is recreated by discovery without its hostname.
+        s.discover(Ipv4Addr::new(8, 8, 8, 8));
+        s.hops.push(HopData::new(1, Some(Ipv4Addr::new(192, 168, 1, 1))));
+        poll_until(&mut s, |s| s.hops[0].hostname.is_some());
+        assert_eq!(s.hops[0].hostname.as_deref(), Some("router.local"));
+    }
+
+    #[test]
+    fn from_saved_caps_samples() {
+        let samples: Vec<(f64, Option<f64>)> = (0..10_000)
+            .map(|i| (f64::from(i), Some(0.001)))
+            .collect();
+        let loaded = Session::from_saved(1, SavedSession {
+            hops: vec![saved_hop(1, Some("192.168.1.1"), samples)],
+            ..empty_saved()
+        });
+        let hop = &loaded.hops[0];
+        assert_eq!(hop.samples.len(), MAX_SAMPLES);
+        assert_eq!(hop.samples.front().unwrap().t, 9999.0 - (MAX_SAMPLES - 1) as f64);
+        assert_eq!(hop.samples.back().unwrap().t, 9999.0);
+    }
+
+    #[test]
+    fn from_saved_drops_non_finite_times() {
+        let loaded = Session::from_saved(1, SavedSession {
+            hops: vec![saved_hop(
+                1,
+                Some("192.168.1.1"),
+                vec![
+                    (0.0, Some(0.010)),
+                    (f64::NAN, Some(0.011)),
+                    (f64::INFINITY, None),
+                    (2.0, None),
+                ],
+            )],
+            ..empty_saved()
+        });
+        let hop = &loaded.hops[0];
+        assert_eq!(hop.samples.len(), 2);
+        assert!(hop.samples.iter().all(|s| s.t.is_finite()));
+    }
+
+    #[test]
+    fn visible_matches_search_case_and_ttl() {
+        let mut s = Session::new(1);
+        let mut router = HopData::new(1, Some(Ipv4Addr::new(192, 168, 1, 1)));
+        router.set_hostname("Router.Local".to_string());
+        let switch = HopData::new(12, Some(Ipv4Addr::new(192, 168, 1, 2)));
+        s.hops = vec![router, switch];
+
+        s.search.clear();
+        assert_eq!(s.visible(), vec![0, 1]);
+        s.search = "rOuTeR".to_string();
+        assert_eq!(s.visible(), vec![0]);
+        s.search = "12".to_string();
+        assert_eq!(s.visible(), vec![1]);
+        s.search = "192.168.1.2".to_string();
+        assert_eq!(s.visible(), vec![1]);
+    }
+}
