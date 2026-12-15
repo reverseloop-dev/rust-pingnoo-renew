@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=pingnoo-renew
+Comment=Open source traceroute analyser
+Exec=pingnoo-renew
+Icon=pingnoo-renew
+Categories=Network;
+Terminal=false
