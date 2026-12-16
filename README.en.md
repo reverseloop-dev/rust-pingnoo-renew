@@ -49,13 +49,14 @@ When I saw that the original project had stalled, I decided to pick it up again 
 
 I hope you like it. As usual, if you have advice, reports or fixes, open a pull request or write to 4lbis@linuxmail.com
 
-## Video
-
 <p align="center">
-  <img src="docs/video/pingnoo-renew-demo.gif" alt="pingnoo-renew demo video (loop)" width="640">
+  <picture>
+    <source srcset="https://raw.githubusercontent.com/reverseloop-dev/rust-pingnoo-renew/main/docs/video/pingnoo-renew-demo.webp" type="image/webp">
+    <img src="docs/video/pingnoo-renew-demo.gif" alt="pingnoo-renew demo video (loop)" width="640">
+  </picture>
 </p>
 
-*One minute tour of the app, looping: window and themes, hop table, Logstalgia panel, RTT and jitter lanes, bars, detail line with zoom, gauges, HTTP/DNS/MTU probes, chart export, PNG and offline HTML, web dashboard, settings and AppImage. The GIF above loops on GitHub; the 1280×720 25 fps MP4 version is at [docs/video/pingnoo-renew-demo.mp4](docs/video/pingnoo-renew-demo.mp4).*
+*One minute tour of the app, looping: window and themes, hop table, Logstalgia panel, RTT and jitter lanes, bars, detail line with zoom, gauges, HTTP/DNS/MTU probes, chart export, PNG and offline HTML, web dashboard, settings and AppImage. Where the browser supports animated WebP it loads the light version (3.7 MB); otherwise the GIF (5.4 MB). The 1280×720 25 fps MP4 version is at [docs/video/pingnoo-renew-demo.mp4](docs/video/pingnoo-renew-demo.mp4).*
 
 ## The window, section by section
 
