@@ -90,12 +90,7 @@ pub enum Metric {
 }
 
 /// Divide i campioni in `cols` colonne su `[t0, t1]`; `None` = colonna vuota.
-pub fn bucketize(
-    samples: &VecDeque<Sample>,
-    t0: f64,
-    t1: f64,
-    cols: usize,
-) -> Vec<Option<Bucket>> {
+pub fn bucketize(samples: &VecDeque<Sample>, t0: f64, t1: f64, cols: usize) -> Vec<Option<Bucket>> {
     bucketize_ms(
         samples.iter().map(|s| (s.t, s.rtt.map(|rtt| rtt * 1000.0))),
         t0,
@@ -114,9 +109,7 @@ pub fn bucketize_metric(
 ) -> Vec<Option<Bucket>> {
     match metric {
         Metric::Rtt => bucketize(samples, t0, t1, cols),
-        Metric::Jitter => {
-            bucketize_ms(jitter_series(samples).into_iter(), t0, t1, cols)
-        }
+        Metric::Jitter => bucketize_ms(jitter_series(samples).into_iter(), t0, t1, cols),
     }
 }
 
@@ -279,7 +272,10 @@ mod tests {
     fn bucketize_metric_rtt_matches_bucketize() {
         let mut samples = VecDeque::new();
         for i in 0..50 {
-            samples.push_back(sample(f64::from(i) * 0.1, Some(0.010 + f64::from(i) * 0.001)));
+            samples.push_back(sample(
+                f64::from(i) * 0.1,
+                Some(0.010 + f64::from(i) * 0.001),
+            ));
         }
         samples.push_back(sample(2.5, None));
         let rtt = bucketize(&samples, 0.0, 5.0, 12);

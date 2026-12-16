@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -13,9 +14,11 @@ use crate::charts::lanes::Lanes;
 use crate::charts::minimap::{self, Minimap};
 use crate::charts::pong::Pong;
 use crate::charts::{bars, Metric, Thresholds};
+use crate::export_png::{self, ChartKind};
 use crate::icons::{self, Icon};
-use crate::model::HopData;
 use crate::mask::Masker;
+use crate::model::HopData;
+use crate::probes::ProbeKind;
 use crate::report;
 use crate::session::{self, SavedSession, Session};
 use crate::settings::{self, Settings};
@@ -39,6 +42,10 @@ const SIGNATURE_SWEEP_S: f32 = 0.7;
 const SIGNATURE_BAND_W: f32 = 22.0;
 const SIGNATURE_SHINE_DARK: egui::Color32 = egui::Color32::from_rgb(0xF5, 0xB8, 0x4B);
 const SIGNATURE_SHINE_LIGHT: egui::Color32 = egui::Color32::from_rgb(0xC9, 0x8A, 0x00);
+const HTTP_COLOR: egui::Color32 = egui::Color32::from_rgb(0xA7, 0x8B, 0xFA);
+const DNS_COLOR: egui::Color32 = egui::Color32::from_rgb(0xFB, 0x92, 0x3C);
+const PRINT_HTTP_COLOR: egui::Color32 = egui::Color32::from_rgb(0x6D, 0x28, 0xD9);
+const PRINT_DNS_COLOR: egui::Color32 = egui::Color32::from_rgb(0xC2, 0x41, 0x0C);
 
 /// Frazione orizzontale 0..1 del raggio durante la passata.
 fn shine_position(elapsed_in_cycle: f32) -> f32 {
@@ -134,7 +141,6 @@ enum FileJob {
     Saved(std::io::Result<()>),
     Loaded(std::io::Result<SavedSession>),
     Settings(std::io::Result<()>),
-    Archify(std::io::Result<()>),
 }
 
 /// Startup parameters, used by the example binary that renders the README screenshots.
@@ -153,6 +159,8 @@ pub struct Options {
     pub open_settings: bool,
     /// Apre il pannello di export al primo frame.
     pub open_export: bool,
+    /// Apre la finestra «Esporta grafici» al primo frame.
+    pub open_png_export: bool,
     /// Attiva il masking con le regex e i flag predefiniti.
     pub mask: bool,
     /// Modalità della linea di dettaglio; `None` lascia `Wavy`.
@@ -175,6 +183,8 @@ pub struct Options {
     pub export_path: Option<String>,
     /// Percorso sessione JSON precompilato; `None` usa il default.
     pub session_path: Option<String>,
+    /// Cartella iniziale del pannello Esporta grafici; `None` usa il default.
+    pub png_dir: Option<String>,
 }
 
 impl Default for Options {
@@ -189,6 +199,7 @@ impl Default for Options {
             settings: None,
             open_settings: false,
             open_export: false,
+            open_png_export: false,
             mask: false,
             line_mode: None,
             sessions: 1,
@@ -200,6 +211,7 @@ impl Default for Options {
             collapse: Vec::new(),
             export_path: None,
             session_path: None,
+            png_dir: None,
         }
     }
 }
@@ -240,6 +252,8 @@ pub struct App {
     pub web: Option<web::WebServer>,
     pub minimap: Minimap,
     pub gauges: [GaugeAnim; 3],
+    pub extra_gauges: [GaugeAnim; 2],
+    pub mtu_gauge: GaugeAnim,
     pub line_mode: LineMode,
     pub theme_anim: Option<(Palette, Palette, Instant)>,
     pub export_path: String,
@@ -269,6 +283,8 @@ pub struct App {
     detail_cache: DetailCache,
     /// (sessione, hop) della cache del dettaglio: cambiano, la cache si azzera.
     detail_key: Option<(u64, usize)>,
+    /// (sessione, host): se cambia, lo zoom automatico torna al default.
+    detail_host: Option<(u64, String)>,
     /// (sessione, hop) corrente del pannello Logstalgia: cambia, il pannello si azzera.
     pong_key: Option<(u64, usize)>,
     /// Ultimo aggiornamento dello snapshot web (limita a ~500 ms).
@@ -296,7 +312,33 @@ pub struct App {
     last_frame: Option<Instant>,
     /// Almeno un gauge sta ancora inseguendo il suo valore.
     gauges_moving: bool,
+    /// Finestra «Esporta grafici» aperta.
+    show_png_export: bool,
+    /// Cartella di destinazione dei PNG.
+    png_dir: String,
+    /// Grafici selezionati, indicizzati come `ChartKind::ALL`.
+    png_charts: [bool; 6],
+    /// Range temporale scelto (secondi dall'avvio).
+    png_range: (f64, f64),
+    /// Export PNG in corso: macchina a stati.
+    png_export: Option<PngExport>,
 }
+
+/// Stato della modalità export PNG: un grafico alla volta via screenshot.
+struct PngExport {
+    charts: Vec<ChartKind>,
+    range: (f64, f64),
+    /// Percorso completo del file PNG da scrivere.
+    path: PathBuf,
+    idx: usize,
+    shot: Option<std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>>>,
+    asked: bool,
+    frames: Vec<egui::ColorImage>,
+    crop_h: f32,
+}
+
+/// Nome dell'unico file PNG prodotto dall'export.
+const PNG_EXPORT_FILE: &str = "pingnoo-grafici-reverseloop_dev.png";
 
 impl App {
     pub fn new(options: Options) -> Self {
@@ -338,6 +380,8 @@ impl App {
             web: None,
             minimap: Minimap::new(),
             gauges: std::array::from_fn(|_| GaugeAnim::new()),
+            extra_gauges: std::array::from_fn(|_| GaugeAnim::new()),
+            mtu_gauge: GaugeAnim::new(),
             line_mode: options.line_mode.unwrap_or(LineMode::Wavy),
             theme_anim: None,
             export_path: default_path("pingnoo-export.csv"),
@@ -356,6 +400,7 @@ impl App {
             applied_scale: 0.0,
             detail_cache: DetailCache::new(),
             detail_key: None,
+            detail_host: None,
             pong_key: None,
             web_tick: None,
             window_follow: WindowFollow::new(),
@@ -368,6 +413,11 @@ impl App {
             theme_ready: false,
             last_frame: None,
             gauges_moving: false,
+            show_png_export: options.open_png_export,
+            png_dir: default_path("pingnoo-grafici"),
+            png_charts: [true; 6],
+            png_range: (0.0, 0.0),
+            png_export: None,
         };
 
         let mut first = Session::new(app.next_id);
@@ -377,6 +427,8 @@ impl App {
         }
         first.selected = options.selected;
         first.interval = app.settings.interval.clone();
+        first.http_url = app.settings.http_probe_url.clone();
+        first.dns_probe = app.settings.dns_probe;
         first.set_alert_threshold(app.settings.alert_loss_pct);
         let host = first.host.clone();
         app.sessions.push(first);
@@ -399,6 +451,9 @@ impl App {
         if let Some(path) = options.session_path {
             app.save_path = path;
         }
+        if let Some(path) = options.png_dir {
+            app.png_dir = path;
+        }
         app
     }
 
@@ -408,6 +463,8 @@ impl App {
         let mut session = Session::new(self.next_id);
         self.next_id += 1;
         session.interval = self.settings.interval.clone();
+        session.http_url = self.settings.http_probe_url.clone();
+        session.dns_probe = self.settings.dns_probe;
         session.set_alert_threshold(self.settings.alert_loss_pct);
         self.sessions.push(session);
         self.active = self.sessions.len() - 1;
@@ -443,6 +500,10 @@ impl App {
         self.regex_text = self.settings.mask_regexes.join("\n");
         for session in &mut self.sessions {
             session.set_alert_threshold(self.settings.alert_loss_pct);
+            session.set_probe_config(
+                self.settings.http_probe_url.clone(),
+                self.settings.dns_probe,
+            );
         }
         if theme_changed {
             self.start_theme_anim();
@@ -459,7 +520,8 @@ impl App {
 
     /// La scheda attiva ha una scelta manuale dell'hop.
     fn selection_manual(&self) -> bool {
-        self.manual_sessions.contains(&self.sessions[self.active].id)
+        self.manual_sessions
+            .contains(&self.sessions[self.active].id)
     }
 
     fn mark_manual_selection(&mut self) {
@@ -468,11 +530,20 @@ impl App {
 
     /// La cache del dettaglio vale per (sessione, hop): altrimenti mostra l'hop sbagliato.
     fn sync_detail_cache(&mut self) {
-        let session = &self.sessions[self.active];
-        let key = (session.id, session.selected);
-        if self.detail_key != Some(key) {
+        let (id, selected, host) = {
+            let session = &self.sessions[self.active];
+            (session.id, session.selected, session.host.clone())
+        };
+        let host_key = (id, host.clone());
+        let host_changed = self.detail_host.as_ref() != Some(&host_key);
+        if host_changed {
+            self.detail_host = Some(host_key);
+        }
+        let key = (id, selected);
+        if host_changed || self.detail_key != Some(key) {
             self.detail_key = Some(key);
             self.detail_cache = DetailCache::new();
+            self.detail_cache.set_zoom(default_detail_zoom(&host));
         }
     }
 
@@ -614,12 +685,6 @@ impl App {
             FileJob::Settings(Err(e)) => {
                 self.set_status(target, &format!("impostazioni non salvate: {e}"))
             }
-            FileJob::Archify(Ok(())) => {
-                self.report_export_status(target, "percorso 3D esportato con Archify")
-            }
-            FileJob::Archify(Err(e)) => {
-                self.report_export_status(target, &format!("export 3D fallito: {e}"))
-            }
             FileJob::Loaded(Ok(saved)) => {
                 let id = self.next_id;
                 self.next_id += 1;
@@ -701,52 +766,49 @@ impl App {
         cycle: f32,
         shine_color: egui::Color32,
     ) {
-            let icon = if self.settings.theme == Theme::Dark {
-                Icon::Sun
-            } else {
-                Icon::Moon
+        let icon = if self.settings.theme == Theme::Dark {
+            Icon::Sun
+        } else {
+            Icon::Moon
+        };
+        if icons::button(ui, icon, "Cambia tema").clicked() {
+            self.settings.theme = match self.settings.theme {
+                Theme::Dark => Theme::Yellow,
+                Theme::Yellow => Theme::Dark,
             };
-            if icons::button(ui, icon, "Cambia tema").clicked() {
-                self.settings.theme = match self.settings.theme {
-                    Theme::Dark => Theme::Yellow,
-                    Theme::Yellow => Theme::Dark,
-                };
-                self.start_theme_anim();
+            self.start_theme_anim();
+        }
+        ui.label(self.settings.theme.label());
+        let credit = egui::RichText::new(CREDIT)
+            .italics()
+            .color(palette.muted)
+            .size(12.0);
+        let galley = egui::WidgetText::from(credit).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Body,
+        );
+        // Nel tema chiaro un fondo nero sembra un bordo: solo testo.
+        let text_rect = if credit_dark {
+            egui::Frame::new()
+                .fill(egui::Color32::BLACK)
+                .inner_margin(egui::Margin::symmetric(8, 4))
+                .corner_radius(4)
+                .show(ui, |ui| paint_credit_text(ui, &galley, palette.muted))
+                .inner
+        } else {
+            paint_credit_text(ui, &galley, palette.muted)
+        };
+        if shine_now {
+            if let Some(band) = shine_band_rect(text_rect, shine_position(cycle)) {
+                // Stesso galley, stessa posizione: solo i pixel delle lettere
+                // dentro la banda diventano gialli, nessun riquadro di fondo.
+                ui.painter()
+                    .with_clip_rect(band)
+                    .galley_with_override_text_color(text_rect.min, galley, shine_color);
             }
-            ui.label(self.settings.theme.label());
-            let credit = egui::RichText::new(CREDIT)
-                .italics()
-                .color(palette.muted)
-                .size(12.0);
-            let galley = egui::WidgetText::from(credit).into_galley(
-                ui,
-                Some(egui::TextWrapMode::Extend),
-                f32::INFINITY,
-                egui::TextStyle::Body,
-            );
-            // Nel tema chiaro un fondo nero sembra un bordo: solo testo.
-            let text_rect = if credit_dark {
-                egui::Frame::new()
-                    .fill(egui::Color32::BLACK)
-                    .inner_margin(egui::Margin::symmetric(8, 4))
-                    .corner_radius(4)
-                    .show(ui, |ui| paint_credit_text(ui, &galley, palette.muted))
-                    .inner
-            } else {
-                paint_credit_text(ui, &galley, palette.muted)
-            };
-            if shine_now {
-                if let Some(band) = shine_band_rect(text_rect, shine_position(cycle)) {
-                    // Stesso galley, stessa posizione: solo i pixel delle lettere
-                    // dentro la banda diventano gialli, nessun riquadro di fondo.
-                    ui.painter().with_clip_rect(band).galley_with_override_text_color(
-                        text_rect.min,
-                        galley,
-                        shine_color,
-                    );
-                }
-            }
-
+        }
     }
 
     /// Avvia o ferma la dashboard web LAN.
@@ -782,13 +844,16 @@ impl App {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
         } else {
             let wait = (SIGNATURE_CYCLE_S - cycle).max(0.01);
-            ui.ctx().request_repaint_after(Duration::from_secs_f32(wait));
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f32(wait));
         }
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             ui.label(egui::RichText::new("pingnoo-renew").strong().size(20.0));
             ui.label("Host");
             let host_response = ui.add(
-                egui::TextEdit::singleline(&mut self.session_mut().host).desired_width(200.0),
+                egui::TextEdit::singleline(&mut self.session_mut().host)
+                    .desired_width(200.0)
+                    .hint_text("dominio o IP, es. google.it"),
             );
             ui.label("Intervallo");
             let interval_response = ui.add(
@@ -844,7 +909,15 @@ impl App {
             }
             let online = self.web.is_some();
             let web_addr = self.web.as_ref().map(web::WebServer::addr);
-            let label = web_status_text(online, if online { web::WebServer::lan_ip() } else { None }, web_addr);
+            let label = web_status_text(
+                online,
+                if online {
+                    web::WebServer::lan_ip()
+                } else {
+                    None
+                },
+                web_addr,
+            );
             let color = if online { palette.ok } else { palette.bad };
             if ui
                 .add(egui::Button::new(egui::RichText::new(label).color(color)))
@@ -854,15 +927,17 @@ impl App {
                 self.toggle_web();
             }
             if ui
-                .button("Esporta 3D")
-                .on_hover_text("Esporta la rotta in Archify")
+                .button("Esporta grafici")
+                .on_hover_text("Salva i grafici selezionati come PNG")
                 .clicked()
             {
-                self.export_archify();
+                self.show_png_export = true;
+                self.png_range = (0.0, 0.0);
             }
-
             ui.add_space(6.0);
-            self.theme_credit(ui, palette, credit_dark, shine_now, cycle, shine_color);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.theme_credit(ui, palette, credit_dark, shine_now, cycle, shine_color);
+            });
         });
 
         ui.horizontal_wrapped(|ui| {
@@ -896,18 +971,12 @@ impl App {
             for (i, name) in names.iter().enumerate() {
                 let text_w = ui
                     .painter()
-                    .layout_no_wrap(
-                        name.clone(),
-                        egui::FontId::proportional(15.0),
-                        palette.text,
-                    )
+                    .layout_no_wrap(name.clone(), egui::FontId::proportional(15.0), palette.text)
                     .size()
                     .x;
                 // La "×" sta dentro la pillola, ma lo spazio è riservato sempre.
-                let (rect, response) = ui.allocate_exact_size(
-                    egui::vec2(text_w + 32.0, 24.0),
-                    egui::Sense::click(),
-                );
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(text_w + 32.0, 24.0), egui::Sense::click());
                 let bg = if active == i {
                     palette.elevated
                 } else if response.hovered() {
@@ -1035,78 +1104,76 @@ impl App {
             .striped(true)
             .num_columns(9)
             .show(ui, |ui| {
-                        for name in [
-                            "TTL",
-                            "Indirizzo",
-                            "Hostname",
-                            "Loss %",
-                            "Ultimo",
-                            "Min",
-                            "Medio",
-                            "Max",
-                            "Jitter",
-                        ] {
-                            ui.strong(name);
-                        }
-                        ui.end_row();
+                for name in [
+                    "TTL",
+                    "Indirizzo",
+                    "Hostname",
+                    "Loss %",
+                    "Ultimo",
+                    "Min",
+                    "Medio",
+                    "Max",
+                    "Jitter",
+                ] {
+                    ui.strong(name);
+                }
+                ui.end_row();
 
-                        for (idx, ttl, cells) in &rows {
-                            let seen = *self
-                                .hop_seen
-                                .entry((session_id, *ttl))
-                                .or_insert_with(Instant::now);
-                            let fade = fade_opacity(seen.elapsed(), HOP_FADE);
-                            fading |= fade < 1.0;
-                            let mut row_rect: Option<egui::Rect> = None;
-                            for cell in cells {
-                                let text = egui::RichText::new(cell)
-                                    .monospace()
-                                    .color(palette.text.gamma_multiply(fade));
-                                let response = ui.label(text);
-                                row_rect = Some(row_rect.map_or(response.rect, |r| {
-                                    r.union(response.rect)
-                                }));
-                            }
-                            ui.end_row();
-                            let Some(rect) = row_rect else { continue };
-                            let highlight =
-                                row_highlight(selected == *idx, Some(*ttl) == alert_ttl);
-                            if highlight != RowHighlight::None {
-                                // Tinta a tutta larghezza, niente pillole per cella.
-                                let full = egui::Rect::from_min_max(
-                                    egui::pos2(ui.max_rect().left(), rect.top() - 1.0),
-                                    egui::pos2(ui.max_rect().right(), rect.bottom() + 1.0),
-                                );
-                                let (tint, bar) = match highlight {
-                                    RowHighlight::Selected => (palette.accent, palette.accent),
-                                    RowHighlight::SelectedAlert => (palette.accent, palette.bad),
-                                    RowHighlight::Alert => (palette.bad, palette.bad),
-                                    RowHighlight::None => unreachable!(),
-                                };
-                                let alpha = if highlight == RowHighlight::Alert {
-                                    0.12
-                                } else {
-                                    0.18
-                                };
-                                ui.painter().rect_filled(full, 2.0, tint.gamma_multiply(alpha));
-                                ui.painter().rect_filled(
-                                    egui::Rect::from_min_size(
-                                        full.left_top(),
-                                        egui::vec2(3.0, full.height()),
-                                    ),
-                                    0.0,
-                                    bar,
-                                );
-                            }
-                            let response = ui.interact(
-                                rect,
-                                egui::Id::unique(("hop-row", self.active, ttl)),
-                                egui::Sense::click(),
-                            );
-                            if response.clicked() {
-                                new_selected = Some(*idx);
-                            }
-                        }
+                for (idx, ttl, cells) in &rows {
+                    let seen = *self
+                        .hop_seen
+                        .entry((session_id, *ttl))
+                        .or_insert_with(Instant::now);
+                    let fade = fade_opacity(seen.elapsed(), HOP_FADE);
+                    fading |= fade < 1.0;
+                    let mut row_rect: Option<egui::Rect> = None;
+                    for cell in cells {
+                        let text = egui::RichText::new(cell)
+                            .monospace()
+                            .color(palette.text.gamma_multiply(fade));
+                        let response = ui.label(text);
+                        row_rect = Some(row_rect.map_or(response.rect, |r| r.union(response.rect)));
+                    }
+                    ui.end_row();
+                    let Some(rect) = row_rect else { continue };
+                    let highlight = row_highlight(selected == *idx, Some(*ttl) == alert_ttl);
+                    if highlight != RowHighlight::None {
+                        // Tinta a tutta larghezza, niente pillole per cella.
+                        let full = egui::Rect::from_min_max(
+                            egui::pos2(ui.max_rect().left(), rect.top() - 1.0),
+                            egui::pos2(ui.max_rect().right(), rect.bottom() + 1.0),
+                        );
+                        let (tint, bar) = match highlight {
+                            RowHighlight::Selected => (palette.accent, palette.accent),
+                            RowHighlight::SelectedAlert => (palette.accent, palette.bad),
+                            RowHighlight::Alert => (palette.bad, palette.bad),
+                            RowHighlight::None => unreachable!(),
+                        };
+                        let alpha = if highlight == RowHighlight::Alert {
+                            0.12
+                        } else {
+                            0.18
+                        };
+                        ui.painter()
+                            .rect_filled(full, 2.0, tint.gamma_multiply(alpha));
+                        ui.painter().rect_filled(
+                            egui::Rect::from_min_size(
+                                full.left_top(),
+                                egui::vec2(3.0, full.height()),
+                            ),
+                            0.0,
+                            bar,
+                        );
+                    }
+                    let response = ui.interact(
+                        rect,
+                        egui::Id::unique(("hop-row", self.active, ttl)),
+                        egui::Sense::click(),
+                    );
+                    if response.clicked() {
+                        new_selected = Some(*idx);
+                    }
+                }
             });
 
         if let Some(idx) = new_selected {
@@ -1134,11 +1201,7 @@ impl App {
 
         // Hop passati al pannello (tutti o solo il selezionato) e loro etichette.
         let selected = self.sessions[self.active].selected;
-        let slice = pong_hops(
-            self.all_hops,
-            &self.sessions[self.active].hops,
-            selected,
-        );
+        let slice = pong_hops(self.all_hops, &self.sessions[self.active].hops, selected);
         let labels: Vec<String> = slice.iter().map(|hop| self.hop_net_label(hop)).collect();
         let has_samples = slice.iter().any(|hop| !hop.samples.is_empty());
         self.pong.update(slice);
@@ -1235,9 +1298,9 @@ impl App {
         if self.tab_fade.map(|(id, _)| id) != Some(session_id) {
             self.tab_fade = Some((session_id, Instant::now()));
         }
-        let fade = self
-            .tab_fade
-            .map_or(1.0, |(_, started)| fade_opacity(started.elapsed(), TAB_FADE));
+        let fade = self.tab_fade.map_or(1.0, |(_, started)| {
+            fade_opacity(started.elapsed(), TAB_FADE)
+        });
         if fade < 1.0 {
             ui.ctx().request_repaint();
         }
@@ -1402,15 +1465,7 @@ impl App {
                     egui::vec2(ui.available_width(), heights[3]),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        bars::draw(
-                            ui,
-                            &session.hops,
-                            &palette,
-                            &th,
-                            &labels,
-                            sel,
-                            &mut sel,
-                        );
+                        bars::draw(ui, &session.hops, &palette, &th, &labels, sel, &mut sel);
                     },
                 );
             }
@@ -1436,7 +1491,15 @@ impl App {
         if !self.sections.gauges {
             return;
         }
-        let content_h = bottom_band_height(viewport_height);
+        let has_extras = !self.session().extras.is_empty() || self.session().path_mtu.is_some();
+        let content_h = {
+            let base = bottom_band_height(viewport_height);
+            if has_extras {
+                base.max(GAUGE_SIDE + GAUGE_GAP + EXTRA_GAUGE_W + 24.0)
+            } else {
+                base
+            }
+        };
         let width = ui.available_width();
         let side_by_side = detail_column(width).is_some();
         let layout = if side_by_side {
@@ -1460,7 +1523,11 @@ impl App {
                 );
             } else {
                 // Gauge in alto, dettaglio nel resto: larghezze mai negative.
-                let gauges_height = content_h.min(GAUGE_SIDE);
+                let gauges_height = if has_extras {
+                    GAUGE_SIDE + GAUGE_GAP + EXTRA_GAUGE_W + 24.0
+                } else {
+                    content_h.min(GAUGE_SIDE)
+                };
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width().max(0.0), gauges_height),
                     egui::Layout::top_down(egui::Align::Min),
@@ -1478,47 +1545,6 @@ impl App {
         });
     }
 
-    /// Avvia fuori dalla UI l'export della rotta in Archify.
-    fn export_archify(&mut self) {
-        let Some(script) = archify_script() else {
-            self.set_status(None, "Archify non trovato");
-            return;
-        };
-        let labels = self.hop_labels();
-        let json = archify_route_json(&self.sessions[self.active].hops, &labels);
-        let Ok(json_text) = serde_json::to_string_pretty(&json) else {
-            self.set_status(None, "export 3D fallito: JSON non serializzabile");
-            return;
-        };
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis());
-        let json_path = std::path::PathBuf::from(format!(
-            "/tmp/opencode/pingnoo-route-{stamp}.json"
-        ));
-        let html_path = json_path.with_extension("html");
-        self.set_status(None, "export 3D in corso…");
-        self.spawn_job(move || {
-            let result = (|| -> std::io::Result<()> {
-                std::fs::create_dir_all("/tmp/opencode")?;
-                std::fs::write(&json_path, json_text)?;
-                let status = std::process::Command::new("node")
-                    .arg(&script)
-                    .arg("deliver")
-                    .arg("architecture")
-                    .arg(&json_path)
-                    .arg(&html_path)
-                    .arg("--open")
-                    .status()?;
-                if !status.success() {
-                    return Err(std::io::Error::other(format!("Archify: {status}")));
-                }
-                Ok(())
-            })();
-            FileJob::Archify(result)
-        });
-    }
-
     /// Linea di dettaglio dell'hop selezionato, con il selettore della modalità.
     fn detail_panel(&mut self, ui: &mut egui::Ui, band_height: f32) {
         ui.horizontal(|ui| {
@@ -1528,18 +1554,48 @@ impl App {
         });
         let palette = self.palette;
         let session = &self.sessions[self.active];
-        let view = session.window();
         let hop = session.hops.get(session.selected);
+        let extras: Vec<detail::ExtraSeries> = session
+            .extras
+            .iter()
+            .map(|s| detail::ExtraSeries {
+                label: s.kind.label(),
+                color: match s.kind {
+                    ProbeKind::Http => HTTP_COLOR,
+                    ProbeKind::Dns => DNS_COLOR,
+                },
+                samples: &s.data.samples,
+                dash: detail::ExtraDash::Solid,
+            })
+            .collect();
         match hop {
-            Some(hop) if !hop.samples.is_empty() => detail::draw(
-                ui,
-                hop,
-                view,
-                self.line_mode,
-                &palette,
-                (band_height - 70.0).max(60.0),
-                &mut self.detail_cache,
-            ),
+            Some(hop) if !hop.samples.is_empty() => {
+                let latest = hop
+                    .samples
+                    .back()
+                    .map(|s| s.t)
+                    .into_iter()
+                    .chain(
+                        session
+                            .extras
+                            .iter()
+                            .filter_map(|s| s.data.samples.back().map(|p| p.t)),
+                    )
+                    .fold(None, |acc: Option<f64>, t| {
+                        Some(acc.map_or(t, |a| a.max(t)))
+                    });
+                let view = detail::anchor_view(latest, session.window());
+                detail::draw_with_extras(
+                    ui,
+                    hop,
+                    view,
+                    self.line_mode,
+                    &palette,
+                    (band_height - 70.0).max(60.0),
+                    &mut self.detail_cache,
+                    &extras,
+                )
+            }
             _ => {
                 let size = ui.available_size();
                 ui.allocate_ui_with_layout(
@@ -1616,7 +1672,13 @@ impl App {
             return;
         };
         let cols = ((ui.available_width() / 4.0).round() as usize).clamp(50, 600);
-        minimap.update(&session.hops, (lo, hi), cols, session.version, *settings_gen);
+        minimap.update(
+            &session.hops,
+            (lo, hi),
+            cols,
+            session.version,
+            *settings_gen,
+        );
         // Inerzia: la fine mostrata insegue quella richiesta, senza saltare.
         if *window_follow_session != Some(session.id) {
             *window_follow_session = Some(session.id);
@@ -1657,6 +1719,7 @@ impl App {
                 warn: th.loss_warn,
                 bad: th.loss_bad,
                 decimals: 1,
+                reversed: false,
             },
             GaugeSpec {
                 label: "RTT medio",
@@ -1666,6 +1729,7 @@ impl App {
                 warn: th.rtt_warn,
                 bad: th.rtt_bad,
                 decimals: 1,
+                reversed: false,
             },
             GaugeSpec {
                 label: "Jitter",
@@ -1675,6 +1739,7 @@ impl App {
                 warn: th.jitter_warn,
                 bad: th.jitter_bad,
                 decimals: 1,
+                reversed: false,
             },
         ];
         let moving = [
@@ -1682,7 +1747,7 @@ impl App {
             self.gauges[1].step_scaled(rtt, dt, specs[1].max - specs[1].min),
             self.gauges[2].step_scaled(jitter, dt, specs[2].max - specs[2].min),
         ];
-        self.gauges_moving = moving.iter().any(|m| *m);
+        let mut gauges_moving = moving.iter().any(|m| *m);
 
         let shown = [
             self.gauges[0].value(),
@@ -1695,6 +1760,86 @@ impl App {
                 gauge::draw(ui, spec, value, &palette);
             }
         });
+
+        let extra = extra_gauge_values(self.session());
+        let path_mtu = self.session().path_mtu;
+        if !extra.is_empty() || path_mtu.is_some() {
+            let extra_specs: Vec<GaugeSpec> = extra
+                .iter()
+                .map(|&(kind, value, _)| GaugeSpec {
+                    label: kind.label(),
+                    unit: "ms",
+                    min: 0.0,
+                    max: (th.rtt_bad * 2.0).max(value * 1.5).max(1.0),
+                    warn: th.rtt_warn,
+                    bad: th.rtt_bad,
+                    decimals: 1,
+                    reversed: false,
+                })
+                .collect();
+            for (&(kind, value, _), spec) in extra.iter().zip(&extra_specs) {
+                let idx = extra_gauge_index(kind);
+                gauges_moving |=
+                    self.extra_gauges[idx].step_scaled(value, dt, spec.max - spec.min);
+            }
+            let extra_shown: Vec<f64> = extra
+                .iter()
+                .map(|&(kind, _, _)| self.extra_gauges[extra_gauge_index(kind)].value())
+                .collect();
+            let mtu_spec = GaugeSpec {
+                label: "MTU",
+                unit: "B",
+                min: 1280.0,
+                max: 1500.0,
+                warn: 1380.0,
+                bad: 1480.0,
+                decimals: 0,
+                reversed: true,
+            };
+            if let Some(mtu) = path_mtu {
+                gauges_moving |=
+                    self.mtu_gauge
+                        .step_scaled(mtu as f64, dt, mtu_spec.max - mtu_spec.min);
+            }
+            ui.horizontal(|ui| {
+                for ((spec, value), (_, _, name)) in
+                    extra_specs.iter().zip(extra_shown).zip(&extra)
+                {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(EXTRA_GAUGE_W, EXTRA_GAUGE_W + 16.0),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(EXTRA_GAUGE_W, EXTRA_GAUGE_W),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| gauge::draw(ui, spec, value, &palette),
+                            );
+                            ui.label(egui::RichText::new(name).size(10.0).color(palette.muted));
+                        },
+                    );
+                }
+                if path_mtu.is_some() {
+                    let value = self.mtu_gauge.value();
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(EXTRA_GAUGE_W, EXTRA_GAUGE_W + 16.0),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(EXTRA_GAUGE_W, EXTRA_GAUGE_W),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| gauge::draw(ui, &mtu_spec, value, &palette),
+                            );
+                            ui.label(
+                                egui::RichText::new("percorso")
+                                    .size(10.0)
+                                    .color(palette.muted),
+                            );
+                        },
+                    );
+                }
+            });
+        }
+        self.gauges_moving = gauges_moving;
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {
@@ -1755,6 +1900,19 @@ impl App {
                             ui.end_row();
                         }
                     });
+
+                ui.separator();
+                ui.label("Sonde");
+                ui.label("URL sonda HTTP/HTTPS");
+                ui.add(
+                    egui::TextEdit::singleline(&mut draft.http_probe_url)
+                        .desired_width(260.0)
+                        .hint_text("https://esempio.it/ (vuoto = spenta)"),
+                );
+                ui.checkbox(
+                    &mut draft.dns_probe,
+                    "Sonda DNS (query A del host di sessione)",
+                );
 
                 ui.separator();
                 ui.horizontal(|ui| {
@@ -1830,23 +1988,25 @@ impl App {
             .resizable(false)
             .show(ctx, |ui| {
                 ui.label("Percorso del file");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.export_path).desired_width(360.0),
-                );
+                ui.add(egui::TextEdit::singleline(&mut self.export_path).desired_width(360.0));
                 ui.horizontal(|ui| {
-                    actions[0] =
-                        ui.add_enabled(!busy, egui::Button::new("Esporta CSV")).clicked();
-                    actions[1] =
-                        ui.add_enabled(!busy, egui::Button::new("Copia report")).clicked();
+                    actions[0] = ui
+                        .add_enabled(!busy, egui::Button::new("Esporta CSV"))
+                        .clicked();
+                    actions[1] = ui
+                        .add_enabled(!busy, egui::Button::new("Copia report"))
+                        .clicked();
                 });
                 ui.separator();
                 ui.label("Sessione (JSON)");
                 ui.add(egui::TextEdit::singleline(&mut self.save_path).desired_width(360.0));
                 ui.horizontal(|ui| {
-                    actions[2] =
-                        ui.add_enabled(!busy, egui::Button::new("Salva sessione")).clicked();
-                    actions[3] =
-                        ui.add_enabled(!busy, egui::Button::new("Carica sessione")).clicked();
+                    actions[2] = ui
+                        .add_enabled(!busy, egui::Button::new("Salva sessione"))
+                        .clicked();
+                    actions[3] = ui
+                        .add_enabled(!busy, egui::Button::new("Carica sessione"))
+                        .clicked();
                 });
                 if !self.export_status.is_empty() {
                     ui.add_space(4.0);
@@ -1888,6 +2048,420 @@ impl App {
         if actions.iter().any(|action| *action) {
             ctx.request_repaint();
         }
+    }
+
+    fn png_export_window(&mut self, ctx: &egui::Context) {
+        if !self.show_png_export {
+            return;
+        }
+        let mut open = true;
+        let mut save: Option<(Vec<ChartKind>, PathBuf)> = None;
+        let range = self.session().range();
+        let started = self.session().started_epoch;
+        let window = self.session().window();
+        egui::Window::new("Esporta grafici")
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label("Grafici");
+                for (i, kind) in ChartKind::ALL.iter().enumerate() {
+                    ui.checkbox(&mut self.png_charts[i], kind.label());
+                }
+                ui.separator();
+                ui.label("Tempo");
+                if let Some((lo, hi)) = range {
+                    let hi = hi.max(lo);
+                    self.png_range.0 = self.png_range.0.clamp(lo, hi);
+                    self.png_range.1 = self.png_range.1.clamp(lo, hi);
+                    if self.png_range.1 <= self.png_range.0 {
+                        self.png_range = default_png_range(range, window);
+                    }
+                    if self.png_range.1 < self.png_range.0 {
+                        self.png_range.1 = self.png_range.0;
+                    }
+                    ui.add(
+                        egui::Slider::new(&mut self.png_range.0, lo..=hi)
+                            .show_value(false)
+                            .text("inizio"),
+                    );
+                    ui.label(png_time_label(started, self.png_range.0));
+                    ui.add(
+                        egui::Slider::new(&mut self.png_range.1, lo..=hi)
+                            .show_value(false)
+                            .text("fine"),
+                    );
+                    self.png_range.1 = self.png_range.1.max(self.png_range.0);
+                    ui.label(png_time_label(started, self.png_range.1));
+                } else {
+                    ui.label("nessun dato nella sessione");
+                }
+                ui.separator();
+                ui.label("Cartella iniziale");
+                ui.add(egui::TextEdit::singleline(&mut self.png_dir).desired_width(360.0));
+                let enabled = png_export_valid(
+                    &self.png_charts,
+                    self.png_range,
+                    range.is_some(),
+                );
+                if ui
+                    .add_enabled(enabled, egui::Button::new("Salva PNG"))
+                    .clicked()
+                {
+                    let mut dialog = rfd::FileDialog::new()
+                        .set_title("Salva grafici PNG")
+                        .set_file_name(PNG_EXPORT_FILE);
+                    let start_dir = PathBuf::from(self.png_dir.trim());
+                    if !self.png_dir.trim().is_empty() {
+                        dialog = dialog.set_directory(&start_dir);
+                    }
+                    if let Some(path) = dialog.save_file() {
+                        let charts = ChartKind::ALL
+                            .iter()
+                            .zip(self.png_charts)
+                            .filter_map(|(k, on)| on.then_some(*k))
+                            .collect();
+                        save = Some((charts, path));
+                    }
+                }
+            });
+        if !open {
+            self.show_png_export = false;
+        }
+        if let Some((charts, path)) = save {
+            self.png_export = Some(PngExport {
+                charts,
+                range: self.png_range,
+                path,
+                idx: 0,
+                shot: None,
+                asked: false,
+                frames: Vec::new(),
+                crop_h: 0.0,
+            });
+            self.show_png_export = false;
+        }
+    }
+
+    /// Avvia l'export PNG di tutti i grafici sul range completo della sessione attiva.
+    pub fn start_png_export(&mut self, dir: PathBuf) -> bool {
+        let Some(range) = self.session().range() else {
+            return false;
+        };
+        self.png_export = Some(PngExport {
+            charts: ChartKind::ALL.to_vec(),
+            range,
+            path: dir.join(PNG_EXPORT_FILE),
+            idx: 0,
+            shot: None,
+            asked: false,
+            frames: Vec::new(),
+            crop_h: 0.0,
+        });
+        true
+    }
+
+    pub fn png_export_running(&self) -> bool {
+        self.png_export.is_some()
+    }
+
+    /// Disegna il grafico corrente a schermo pieno e salva lo screenshot del frame prima.
+    fn png_export_frame(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let palette = export_palette();
+        theme::apply(ctx, &palette);
+        let Some(exp) = self.png_export.as_mut() else {
+            return;
+        };
+        if exp.charts.get(exp.idx).is_none() {
+            let path = exp.path.clone();
+            self.png_export = None;
+            theme::apply(ctx, &self.palette);
+            self.set_status(None, &format!("grafici esportati in {}", path.display()));
+            return;
+        }
+        if let Some(image) = exp.shot.as_ref().and_then(|s| s.lock().unwrap().take()) {
+            let [width, height] = image.resolution();
+            let ppp = ctx.pixels_per_point();
+            let crop_px = ((exp.crop_h * ppp).ceil() as usize).clamp(1, height);
+            let pixels = image.pixels()[..width * crop_px].to_vec();
+            exp.frames
+                .push(egui::ColorImage::new([width, crop_px], pixels));
+            exp.idx += 1;
+            exp.asked = false;
+            exp.shot = None;
+            if exp.idx >= exp.charts.len() {
+                let composed = stack_png_frames(&exp.frames);
+                let path = exp.path.clone();
+                let result = match path.parent() {
+                    Some(parent) => std::fs::create_dir_all(parent),
+                    None => Ok(()),
+                }
+                .and_then(|()| export_png::write_png(&path, &composed));
+                self.png_export = None;
+                theme::apply(ctx, &self.palette);
+                match result {
+                    Ok(()) => {
+                        self.set_status(None, &format!("grafici esportati in {}", path.display()))
+                    }
+                    Err(e) => self.set_status(None, &format!("export PNG fallito: {e}")),
+                }
+                return;
+            }
+        }
+
+        let labels = self.hop_labels();
+        let th = Thresholds::from(&self.settings);
+        let line_mode = self.line_mode;
+        let session = &self.sessions[self.active];
+        let Some(exp) = self.png_export.as_mut() else {
+            return;
+        };
+        let kind = exp.charts[exp.idx];
+        let range = exp.range;
+        let mut sel = session.selected;
+        let started = session.started_epoch.unwrap_or(0);
+        let start = started.saturating_add(range.0.max(0.0).round() as u64);
+        let end = started.saturating_add(range.1.max(0.0).round() as u64);
+
+        let response = egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(egui::Color32::WHITE)
+                    .inner_margin(egui::Margin::same(16)),
+            )
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(format!("il mio host -> {}", session.host))
+                        .strong()
+                        .size(18.0)
+                        .color(palette.text),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "dal {} al {} UTC",
+                        export_png::format_utc(start),
+                        export_png::format_utc(end)
+                    ))
+                    .color(palette.muted),
+                );
+                let cols = ((ui.available_width() / 4.0).round() as usize).clamp(50, 600);
+                match kind {
+                    ChartKind::Rtt | ChartKind::Jitter => {
+                        let metric = if kind == ChartKind::Rtt {
+                            Metric::Rtt
+                        } else {
+                            Metric::Jitter
+                        };
+                        let mut lanes = Lanes::new(metric);
+                        lanes.update(&session.hops, range, cols, 0, 0);
+                        lanes.draw(
+                            ui,
+                            &palette,
+                            &th,
+                            &labels,
+                            session.selected,
+                            &mut sel,
+                            session.started_epoch,
+                        );
+                    }
+                    ChartKind::Bars => {
+                        let mut hops2 = session.hops.clone();
+                        let stats = export_png::windowed_bar_stats(&session.hops, range);
+                        for (hop, stat) in hops2.iter_mut().zip(stats) {
+                            if let Some((mn, av, mx)) = stat {
+                                hop.min = mn;
+                                hop.avg = av;
+                                hop.max = mx;
+                            }
+                        }
+                        bars::draw(
+                            ui,
+                            &hops2,
+                            &palette,
+                            &th,
+                            &labels,
+                            session.selected,
+                            &mut sel,
+                        );
+                    }
+                    ChartKind::Detail => match session.hops.get(session.selected) {
+                        Some(hop) => {
+                            let height = 320.0;
+                            let extras: Vec<detail::ExtraSeries> = session
+                                .extras
+                                .iter()
+                                .map(|s| match s.kind {
+                                    ProbeKind::Http => detail::ExtraSeries {
+                                        label: s.kind.label(),
+                                        color: PRINT_HTTP_COLOR,
+                                        samples: &s.data.samples,
+                                        dash: detail::ExtraDash::Dashed,
+                                    },
+                                    ProbeKind::Dns => detail::ExtraSeries {
+                                        label: s.kind.label(),
+                                        color: PRINT_DNS_COLOR,
+                                        samples: &s.data.samples,
+                                        dash: detail::ExtraDash::Dotted,
+                                    },
+                                })
+                                .collect();
+                            let latest = hop
+                                .samples
+                                .iter()
+                                .map(|s| s.t)
+                                .chain(session.extras.iter().flat_map(|s| {
+                                    s.data.samples.iter().map(|p| p.t)
+                                }))
+                                .filter(|t| *t >= range.0 && *t <= range.1)
+                                .fold(None, |acc: Option<f64>, t| {
+                                    Some(acc.map_or(t, |a| a.max(t)))
+                                });
+                            let view = detail::anchor_view(latest, range);
+                            let mut cache = DetailCache::new();
+                            cache.set_zoom(default_detail_zoom(&session.host));
+                            detail::draw_with_extras(
+                                ui,
+                                hop,
+                                view,
+                                line_mode,
+                                &palette,
+                                height,
+                                &mut cache,
+                                &extras,
+                            );
+                        }
+                        None => {
+                            ui.label("nessun hop");
+                        }
+                    },
+                    ChartKind::Gauges => {
+                        let (loss, rtt, jitter) = session.target().map_or((0.0, -1.0, 0.0), |h| {
+                            export_png::windowed_gauge_stats(h, range)
+                        });
+                        let loss = loss.max(0.0);
+                        let rtt = rtt.max(0.0);
+                        let jitter = jitter.max(0.0);
+                        let rtt_max = (th.rtt_bad * 2.0).max(rtt * 1.5).max(1.0);
+                        let jitter_max = (th.jitter_bad * 2.0).max(jitter * 1.5).max(1.0);
+                        let specs = [
+                            GaugeSpec {
+                                label: "Loss",
+                                unit: "%",
+                                min: 0.0,
+                                max: 100.0,
+                                warn: th.loss_warn,
+                                bad: th.loss_bad,
+                                decimals: 1,
+                                reversed: false,
+                            },
+                            GaugeSpec {
+                                label: "RTT medio",
+                                unit: "ms",
+                                min: 0.0,
+                                max: rtt_max,
+                                warn: th.rtt_warn,
+                                bad: th.rtt_bad,
+                                decimals: 1,
+                                reversed: false,
+                            },
+                            GaugeSpec {
+                                label: "Jitter",
+                                unit: "ms",
+                                min: 0.0,
+                                max: jitter_max,
+                                warn: th.jitter_warn,
+                                bad: th.jitter_bad,
+                                decimals: 1,
+                                reversed: false,
+                            },
+                        ];
+                        let values = [loss, rtt, jitter];
+                        ui.horizontal(|ui| {
+                            for (spec, value) in specs.iter().zip(values) {
+                                gauge::draw(ui, spec, value, &palette);
+                            }
+                        });
+                        let extra_rows: Vec<(String, GaugeSpec, f64, String)> = session
+                            .extras
+                            .iter()
+                            .map(|s| {
+                                let value = export_png::windowed_gauge_stats(&s.data, range).1;
+                                (
+                                    s.kind.label().to_string(),
+                                    GaugeSpec {
+                                        label: s.kind.label(),
+                                        unit: "ms",
+                                        min: 0.0,
+                                        max: (th.rtt_bad * 2.0).max(value * 1.5).max(1.0),
+                                        warn: th.rtt_warn,
+                                        bad: th.rtt_bad,
+                                        decimals: 1,
+                                        reversed: false,
+                                    },
+                                    value,
+                                    probe_display_name(s.kind, &s.target),
+                                )
+                            })
+                            .chain(session.path_mtu.map(|mtu| {
+                                let spec = GaugeSpec {
+                                    label: "MTU",
+                                    unit: "B",
+                                    min: 1280.0,
+                                    max: 1500.0,
+                                    warn: 1380.0,
+                                    bad: 1480.0,
+                                    decimals: 0,
+                                    reversed: true,
+                                };
+                                (spec.label.to_string(), spec, mtu as f64, "percorso".to_string())
+                            }))
+                            .collect();
+                        if !extra_rows.is_empty() {
+                            ui.horizontal(|ui| {
+                                for (_, spec, value, name) in &extra_rows {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(140.0, 140.0 + 16.0),
+                                        egui::Layout::top_down(egui::Align::Center),
+                                        |ui| {
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(140.0, 140.0),
+                                                egui::Layout::top_down(egui::Align::Min),
+                                                |ui| gauge::draw(ui, spec, *value, &palette),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(name)
+                                                    .size(12.0)
+                                                    .color(palette.muted),
+                                            );
+                                        },
+                                    );
+                                }
+                            });
+                        }
+                    }
+                    ChartKind::Timeline => {
+                        let full = session.range().unwrap_or(range);
+                        let mut mm = Minimap::new();
+                        mm.update(&session.hops, full, cols, 0, 0);
+                        let mut none = None;
+                        mm.draw(ui, &palette, &th, full, range, &mut none);
+                    }
+                }
+                ui.cursor().top() + 16.0
+            });
+        exp.crop_h = response.inner;
+
+        if !exp.asked {
+            let store: Arc<Mutex<Option<Arc<egui::ColorImage>>>> = Arc::new(Mutex::new(None));
+            let store2 = Arc::clone(&store);
+            let ctx2 = ctx.clone();
+            ctx.request_screenshot(move |image| {
+                *store2.lock().unwrap() = Some(image);
+                ctx2.request_repaint();
+            });
+            exp.shot = Some(store);
+            exp.asked = true;
+        }
+        ctx.request_repaint();
     }
 }
 
@@ -1940,6 +2514,10 @@ impl eframe::App for App {
         self.auto_select_if_muted();
 
         self.tick_theme(&ctx);
+        if self.png_export.is_some() {
+            self.png_export_frame(ui, &ctx);
+            return;
+        }
 
         let dt = self
             .last_frame
@@ -1953,6 +2531,7 @@ impl eframe::App for App {
 
         self.settings_window(&ctx);
         self.export_window(&ctx);
+        self.png_export_window(&ctx);
 
         if let Some(delay) = self.exit_after {
             if opened.elapsed() >= delay {
@@ -1961,9 +2540,7 @@ impl eframe::App for App {
         }
 
         let running = self.sessions.iter().any(|s| s.running);
-        let discovering = self
-            .discovery_after
-            .is_some_and(|d| opened.elapsed() < d);
+        let discovering = self.discovery_after.is_some_and(|d| opened.elapsed() < d);
         if self.theme_anim.is_some() || self.gauges_moving || discovering || self.pong.active() {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else if running || self.file_rx.is_some() || self.exit_after.is_some() {
@@ -1982,6 +2559,52 @@ fn palette_for(theme: Theme) -> Palette {
         Theme::Dark => Palette::dark(),
         Theme::Yellow => Palette::yellow(),
     }
+}
+
+/// Palette da stampa: sfondo bianco, testo scuro, usata dall'export PNG.
+fn export_palette() -> Palette {
+    Palette {
+        base: egui::Color32::WHITE,
+        panel: egui::Color32::WHITE,
+        elevated: egui::Color32::WHITE,
+        border: egui::Color32::from_rgb(0xDD, 0xDD, 0xDD),
+        text: egui::Color32::from_rgb(0x1E, 0x1B, 0x14),
+        muted: egui::Color32::from_rgb(0x55, 0x55, 0x55),
+        grid: egui::Color32::from_rgb(0xE5, 0xE5, 0xE5),
+        accent: egui::Color32::from_rgb(0x00, 0x66, 0xCC),
+        chart_bg: egui::Color32::WHITE,
+        ok: egui::Color32::from_rgb(0x1F, 0x7A, 0x3D),
+        warn: egui::Color32::from_rgb(0xA8, 0x6A, 0x00),
+        bad: egui::Color32::from_rgb(0xB3, 0x26, 0x1E),
+        lost: egui::Color32::from_rgb(0x66, 0x66, 0x66),
+        collapse: egui::Color32::from_rgb(0x66, 0x66, 0x66),
+    }
+}
+
+/// Impila i frame in verticale su fondo bianco, con una striscia bianca di 24 px fra l'uno e l'altro.
+fn stack_png_frames(frames: &[egui::ColorImage]) -> egui::ColorImage {
+    const GAP: usize = 24;
+    if frames.is_empty() {
+        return egui::ColorImage::filled([1, 1], egui::Color32::WHITE);
+    }
+    let width = frames
+        .iter()
+        .map(|f| f.resolution()[0])
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let height = frames.iter().map(|f| f.resolution()[1]).sum::<usize>() + GAP * (frames.len() - 1);
+    let mut out = egui::ColorImage::filled([width, height], egui::Color32::WHITE);
+    let mut y = 0;
+    for frame in frames {
+        let [fw, fh] = frame.resolution();
+        for row in 0..fh {
+            let src = &frame.pixels()[row * fw..(row + 1) * fw];
+            out.pixels_mut()[(y + row) * width..(y + row) * width + fw].copy_from_slice(src);
+        }
+        y += fh + GAP;
+    }
+    out
 }
 
 /// Sfondo nero dietro la firma solo nel tema scuro.
@@ -2006,6 +2629,9 @@ const GAUGE_GAP: f32 = 8.0;
 /// Lato massimo di un gauge.
 const GAUGE_SIDE: f32 = 180.0;
 
+/// Lato dei gauge extra (HTTP/DNS).
+const EXTRA_GAUGE_W: f32 = GAUGE_SIDE * 0.65;
+
 /// Ingombro del separatore fra gauge e linea di dettaglio.
 const SEPARATOR_W: f32 = 10.0;
 
@@ -2015,6 +2641,71 @@ const MIN_DETAIL_W: f32 = 180.0;
 /// Larghezza fissa per tre gauge affiancati alla loro dimensione massima (180 px).
 fn gauges_width() -> f32 {
     3.0 * GAUGE_SIDE + 2.0 * GAUGE_GAP
+}
+
+/// Indice in `extra_gauges`: HTTP poi DNS.
+fn extra_gauge_index(kind: ProbeKind) -> usize {
+    match kind {
+        ProbeKind::Http => 0,
+        ProbeKind::Dns => 1,
+    }
+}
+
+/// Zoom verticale predefinito: 1000 ms se l'host è un dominio, 100 ms se è un IPv4.
+fn default_detail_zoom(host: &str) -> u8 {
+    if host.trim().parse::<std::net::Ipv4Addr>().is_ok() {
+        3
+    } else {
+        0
+    }
+}
+
+/// Nome breve della sonda da mostrare sotto il gauge: dominio per HTTP e DNS.
+fn probe_display_name(kind: ProbeKind, target: &str) -> String {
+    let full = match kind {
+        ProbeKind::Http => {
+            let rest = target
+                .strip_prefix("https://")
+                .or_else(|| target.strip_prefix("http://"))
+                .unwrap_or(target);
+            let host = rest.split('/').next().unwrap_or("").trim();
+            let host = host.rsplit_once('@').map_or(host, |(_, after)| after);
+            if host.is_empty() {
+                target.trim()
+            } else {
+                host
+            }
+        }
+        ProbeKind::Dns => target.trim(),
+    };
+    let mut chars = full.chars();
+    let short: String = chars.by_ref().take(24).collect();
+    if chars.next().is_some() {
+        format!("{short}…")
+    } else {
+        short
+    }
+}
+
+/// Valori in ms dei gauge extra presenti, nell'ordine HTTP poi DNS.
+fn extra_gauge_values(session: &Session) -> Vec<(ProbeKind, f64, String)> {
+    [ProbeKind::Http, ProbeKind::Dns]
+        .into_iter()
+        .filter_map(|kind| {
+            session
+                .extras
+                .iter()
+                .find(|s| s.kind == kind)
+                .map(|s| {
+                    let ms = if s.data.replies == 0 || s.data.avg < 0.0 {
+                        -1.0
+                    } else {
+                        s.data.avg * 1000.0
+                    };
+                    (kind, ms, probe_display_name(kind, &s.target))
+                })
+        })
+        .collect()
 }
 
 /// Larghezza della colonna del dettaglio accanto ai gauge; `None` se va impilata.
@@ -2204,77 +2895,6 @@ fn row_highlight(selected: bool, alert: bool) -> RowHighlight {
     }
 }
 
-/// Script Archify se `node` e il file esistono.
-fn archify_script() -> Option<std::path::PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    let script = std::path::PathBuf::from(home).join(".agents/skills/archify/bin/archify.mjs");
-    if !script.is_file() {
-        return None;
-    }
-    let node_ok = std::process::Command::new("node")
-        .arg("--version")
-        .output()
-        .is_ok_and(|out| out.status.success());
-    node_ok.then_some(script)
-}
-
-/// JSON Archify minimo della rotta: «il mio host» → hop con indirizzo, RTT in ms.
-fn archify_route_json(hops: &[HopData], labels: &[String]) -> serde_json::Value {
-    use serde_json::json;
-
-    let mut components = vec![json!({
-        "id": "noi",
-        "type": "frontend",
-        "label": "il mio host",
-        "pos": [40, 160],
-        "size": [140, 70]
-    })];
-    let mut connections = Vec::new();
-    let mut previous = "noi".to_string();
-    let mut index = 0usize;
-    for (i, hop) in hops.iter().enumerate() {
-        if hop.addr.is_none() {
-            continue;
-        }
-        let id = format!("hop-{}", hop.ttl);
-        let label = labels
-            .get(i)
-            .cloned()
-            .unwrap_or_else(|| hop.ttl.to_string());
-        let rtt = if hop.last >= 0.0 {
-            format!("{} ms", crate::charts::fmt_ms(hop.last * 1000.0))
-        } else {
-            "-".to_string()
-        };
-        components.push(json!({
-            "id": id,
-            "type": "backend",
-            "label": label,
-            "sublabel": format!("RTT {rtt}"),
-            "pos": [220 + index * 190, 160],
-            "size": [160, 70]
-        }));
-        connections.push(json!({
-            "from": previous,
-            "to": id,
-            "label": format!("RTT {rtt}")
-        }));
-        previous = id;
-        index += 1;
-    }
-    json!({
-        "schema_version": 1,
-        "diagram_type": "architecture",
-        "meta": {
-            "title": "Percorso di rete",
-            "locale": "en",
-            "output": "percorso-3d.html"
-        },
-        "components": components,
-        "connections": connections
-    })
-}
-
 /// Etichetta del pulsante web: OFFLINE oppure ONLINE con l'indirizzo LAN.
 fn web_status_text(
     online: bool,
@@ -2324,10 +2944,9 @@ fn web_snapshot(session: &Session, masker: &Masker, settings: &Settings) -> web:
             }
         })
         .collect();
-    let (loss_pct, rtt_avg_ms, jitter_ms) = session.target().map_or(
-        (-1.0, -1.0, -1.0),
-        |hop| (hop.packet_loss(), hop.avg * 1000.0, hop.jitter * 1000.0),
-    );
+    let (loss_pct, rtt_avg_ms, jitter_ms) = session.target().map_or((-1.0, -1.0, -1.0), |hop| {
+        (hop.packet_loss(), hop.avg * 1000.0, hop.jitter * 1000.0)
+    });
     let detail_idx = (session.selected < session.hops.len()
         && !session.hops[session.selected].samples.is_empty())
     .then_some(session.selected)
@@ -2351,6 +2970,38 @@ fn web_snapshot(session: &Session, masker: &Masker, settings: &Settings) -> web:
             })
             .collect()
     });
+    let extras: Vec<web::ExtraSeriesRow> = session
+        .extras
+        .iter()
+        .map(|series| {
+            let label = probe_display_name(series.kind, &series.target);
+            let target = if settings.mask_enabled {
+                masker.mask(&label)
+            } else {
+                label
+            };
+            web::ExtraSeriesRow {
+                kind: series.kind.key().to_string(),
+                label: series.kind.label().to_string(),
+                target,
+                value_ms: if series.data.replies > 0 {
+                    series.data.avg.max(0.0) * 1000.0
+                } else {
+                    -1.0
+                },
+                samples: series
+                    .data
+                    .samples
+                    .iter()
+                    .skip(series.data.samples.len().saturating_sub(300))
+                    .map(|s| web::SampleRow {
+                        t: s.t,
+                        rtt_ms: s.rtt.map_or(-1.0, |v| v * 1000.0),
+                    })
+                    .collect(),
+            }
+        })
+        .collect();
     web::Snapshot {
         host: if settings.mask_enabled {
             masker.mask(&session.host)
@@ -2375,6 +3026,8 @@ fn web_snapshot(session: &Session, masker: &Masker, settings: &Settings) -> web:
         jitter_ms,
         samples,
         selected,
+        extras,
+        path_mtu: session.path_mtu,
     }
 }
 
@@ -2421,6 +3074,34 @@ fn copy_report_to_clipboard(ctx: &egui::Context, text: &str) -> Result<(), Strin
     } else {
         errors.join("; ")
     })
+}
+
+/// Etichetta UTC di un istante in secondi dall'avvio della sessione.
+fn png_time_label(started: Option<u64>, secs: f64) -> String {
+    match started {
+        Some(t) => export_png::format_utc(t.saturating_add(secs.round().max(0.0) as u64)),
+        None => "--".to_string(),
+    }
+}
+
+/// Range PNG predefinito: finestra corrente della sessione, ritagliata sul range dati.
+fn default_png_range(range: Option<(f64, f64)>, window: (f64, f64)) -> (f64, f64) {
+    let Some((lo, hi)) = range else {
+        return (0.0, 0.0);
+    };
+    let lo = lo.max(0.0);
+    let hi = hi.max(lo);
+    let win = (window.0.clamp(lo, hi), window.1.clamp(lo, hi));
+    if win.1 > win.0 {
+        win
+    } else {
+        (lo, hi)
+    }
+}
+
+/// True se c'è almeno un grafico, range valido e sessione con dati.
+fn png_export_valid(charts: &[bool; 6], range: (f64, f64), has_data: bool) -> bool {
+    has_data && charts.iter().any(|c| *c) && range.1 > range.0
 }
 
 /// Percorso predefinito nella cartella di lavoro corrente.
@@ -2612,12 +3293,9 @@ fn legend(ui: &mut egui::Ui, palette: &Palette, warn: f64, bad: f64, title: Opti
         swatch(ui, palette.bad, &labels[2]);
         lost_swatch(ui, palette.lost, "pacchetto perso");
         if let Some(title) = title {
-            ui.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.label(egui::RichText::new(title).strong());
-                },
-            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(title).strong());
+            });
         }
     });
 }
@@ -2684,6 +3362,81 @@ mod tests {
             ..Options::default()
         });
         assert_eq!(app.settings.theme, Theme::Yellow);
+    }
+
+    #[test]
+    fn png_export_valid_requires_chart_and_range() {
+        assert!(!png_export_valid(&[false; 6], (0.0, 10.0), true));
+        assert!(!png_export_valid(&[true; 6], (10.0, 10.0), true));
+        assert!(!png_export_valid(&[true; 6], (0.0, 10.0), false));
+        assert!(png_export_valid(&[true; 6], (0.0, 10.0), true));
+    }
+
+    #[test]
+    fn png_export_valid_rejects_inverted_range() {
+        assert!(!png_export_valid(&[true; 6], (20.0, 10.0), true));
+    }
+
+    #[test]
+    fn start_png_export_joins_file_name() {
+        use crate::model::HopData;
+        let mut app = App::new(options());
+        let mut hop = HopData::new(1, None);
+        hop.record(1.0, Some(0.001));
+        hop.record(5.0, Some(0.002));
+        app.sessions[0].hops = vec![hop];
+        assert!(app.start_png_export(PathBuf::from("/tmp/x")));
+        assert_eq!(
+            app.png_export.as_ref().unwrap().path,
+            PathBuf::from("/tmp/x").join(PNG_EXPORT_FILE)
+        );
+    }
+
+    #[test]
+    fn default_png_range_uses_clamped_session_window() {
+        assert_eq!(
+            default_png_range(Some((0.0, 30.0)), (-570.0, 30.0)),
+            (0.0, 30.0)
+        );
+        assert_eq!(
+            default_png_range(Some((5.0, 40.0)), (10.0, 30.0)),
+            (10.0, 30.0)
+        );
+        assert_eq!(default_png_range(None, (0.0, 30.0)), (0.0, 0.0));
+    }
+
+    #[test]
+    fn export_palette_is_white_with_dark_text() {
+        let p = export_palette();
+        assert_eq!(p.base, egui::Color32::WHITE);
+        assert_eq!(p.panel, egui::Color32::WHITE);
+        assert_eq!(p.chart_bg, egui::Color32::WHITE);
+        assert!(p.text.r() < 128 && p.text.g() < 128 && p.text.b() < 128);
+    }
+
+    #[test]
+    fn stack_png_frames_stacks_vertically_with_white_gap() {
+        let red = egui::ColorImage::filled([2, 2], egui::Color32::RED);
+        let blue = egui::ColorImage::filled([2, 2], egui::Color32::BLUE);
+        let out = stack_png_frames(&[red, blue]);
+        assert_eq!(out.resolution(), [2, 28]);
+        let px = |x: usize, y: usize| out.pixels()[y * 2 + x];
+        assert_eq!(px(0, 0), egui::Color32::RED);
+        assert_eq!(px(1, 1), egui::Color32::RED);
+        assert_eq!(px(0, 2), egui::Color32::WHITE);
+        assert_eq!(px(1, 23), egui::Color32::WHITE);
+        assert_eq!(px(0, 24), egui::Color32::WHITE);
+        assert_eq!(px(1, 25), egui::Color32::WHITE);
+        assert_eq!(px(0, 26), egui::Color32::BLUE);
+        assert_eq!(px(1, 27), egui::Color32::BLUE);
+    }
+
+    #[test]
+    fn stack_png_frames_uses_widest_frame() {
+        let a = egui::ColorImage::filled([2, 2], egui::Color32::RED);
+        let b = egui::ColorImage::filled([3, 1], egui::Color32::BLUE);
+        let out = stack_png_frames(&[a, b]);
+        assert_eq!(out.resolution()[0], 3);
     }
 
     #[test]
@@ -2777,6 +3530,86 @@ mod tests {
         assert_eq!(row_highlight(true, false), RowHighlight::Selected);
         assert_eq!(row_highlight(false, true), RowHighlight::Alert);
         assert_eq!(row_highlight(true, true), RowHighlight::SelectedAlert);
+    }
+
+    #[test]
+    fn extra_gauge_values_ordered_http_then_dns_in_ms() {
+        use crate::model::HopData;
+        use crate::probes::{ProbeKind, ProbeSeries};
+
+        let mut session = Session::new(1);
+        assert!(extra_gauge_values(&session).is_empty());
+
+        let mut dns = HopData::new(0, None);
+        dns.record(1.0, Some(0.040));
+        let mut http = HopData::new(0, None);
+        http.record(1.0, Some(0.120));
+        // Inserite al contrario: l'ordine resta HTTP poi DNS.
+        session.extras.push(ProbeSeries {
+            kind: ProbeKind::Dns,
+            target: "example.com".into(),
+            data: dns,
+        });
+        session.extras.push(ProbeSeries {
+            kind: ProbeKind::Http,
+            target: "https://example.com/".into(),
+            data: http,
+        });
+
+        let values = extra_gauge_values(&session);
+        assert_eq!(values.len(), 2);
+        assert_eq!(values[0].0, ProbeKind::Http);
+        assert_eq!(values[0].0.label(), "HTTP");
+        assert!((values[0].1 - 120.0).abs() < 1e-9);
+        assert_eq!(values[0].2, "example.com");
+        assert_eq!(values[1].0, ProbeKind::Dns);
+        assert_eq!(values[1].0.label(), "DNS");
+        assert!((values[1].1 - 40.0).abs() < 1e-9);
+        assert_eq!(values[1].2, "example.com");
+
+        // Sonda senza risposte: -1.0, mostrato come "-".
+        let mut empty = Session::new(2);
+        empty.extras.push(ProbeSeries {
+            kind: ProbeKind::Http,
+            target: "https://example.com/".into(),
+            data: HopData::new(0, None),
+        });
+        let values = extra_gauge_values(&empty);
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].1, -1.0);
+    }
+
+    #[test]
+    fn default_detail_zoom_by_host_kind() {
+        assert_eq!(default_detail_zoom("google.it"), 0);
+        assert_eq!(default_detail_zoom("8.8.8.8"), 3);
+        assert_eq!(default_detail_zoom(" localhost "), 0);
+    }
+
+    #[test]
+    fn probe_display_name_strips_scheme_and_truncates() {
+        use crate::probes::ProbeKind;
+        assert_eq!(
+            probe_display_name(ProbeKind::Http, "https://example.com/path"),
+            "example.com"
+        );
+        assert_eq!(
+            probe_display_name(ProbeKind::Http, "http://google.it/"),
+            "google.it"
+        );
+        assert_eq!(
+            probe_display_name(ProbeKind::Http, "google.it"),
+            "google.it"
+        );
+        assert_eq!(
+            probe_display_name(ProbeKind::Http, "https://user:pass@example.com/x"),
+            "example.com"
+        );
+        let long = "a".repeat(30);
+        assert_eq!(
+            probe_display_name(ProbeKind::Dns, &long),
+            format!("{}…", "a".repeat(24))
+        );
     }
 
     #[test]
@@ -3005,10 +3838,7 @@ mod tests {
         assert_eq!(heights[4], 260.0);
         // Sezioni chiuse adiacenti: solo le intestazioni, nessuno spazio extra.
         let closed = section_heights([true, false, false, false, true], full);
-        assert_eq!(
-            closed[1] + closed[2] + closed[3],
-            3.0 * SECTION_HEADER_H
-        );
+        assert_eq!(closed[1] + closed[2] + closed[3], 3.0 * SECTION_HEADER_H);
     }
 
     #[test]
@@ -3051,14 +3881,22 @@ mod tests {
             }
             assert!(!app.export_busy(), "pulsanti ancora disabilitati");
         }
-        assert!(app.sessions[0].status.contains("fallito"), "{}", app.sessions[0].status);
-        assert!(app.export_status.contains("fallito"), "{}", app.export_status);
+        assert!(
+            app.sessions[0].status.contains("fallito"),
+            "{}",
+            app.sessions[0].status
+        );
+        assert!(
+            app.export_status.contains("fallito"),
+            "{}",
+            app.export_status
+        );
     }
 
     #[test]
     fn web_snapshot_converts_hops_to_ms_and_gauges() {
-        use std::net::Ipv4Addr;
         use crate::model::HopData;
+        use std::net::Ipv4Addr;
 
         let mut session = Session::new(7);
         session.host = "example.com".to_string();
@@ -3170,49 +4008,6 @@ mod tests {
             web_status_text(true, None, Some(fallback)),
             "Web: ONLINE · http://127.0.0.1:9000"
         );
-    }
-
-    #[test]
-    fn archify_export_action_is_still_callable() {
-        let _export: fn(&mut App) = App::export_archify;
-        let json = archify_route_json(&[], &[]);
-        assert_eq!(json["diagram_type"], "architecture");
-    }
-
-    #[test]
-    fn archify_json_has_route_nodes_and_rtt_ms() {
-        use std::net::Ipv4Addr;
-        use crate::model::HopData;
-
-        let mut answered = HopData::new(1, Some(Ipv4Addr::new(192, 168, 1, 1)));
-        answered.record(1.0, Some(0.0125));
-        let silent = HopData::new(2, None);
-        let mut dest = HopData::new(3, Some(Ipv4Addr::new(1, 1, 1, 1)));
-        dest.record(1.0, Some(0.025));
-        let hops = [answered, silent, dest];
-        let labels = vec![
-            "1 · 192.168.1.1".to_string(),
-            "2 · -".to_string(),
-            "3 · 1.1.1.1".to_string(),
-        ];
-        let json = archify_route_json(&hops, &labels);
-        assert_eq!(json["schema_version"], 1);
-        assert_eq!(json["diagram_type"], "architecture");
-        let components = json["components"].as_array().unwrap();
-        assert_eq!(components.len(), 3, "{json}");
-        assert_eq!(components[0]["id"], "noi");
-        assert_eq!(components[0]["label"], "il mio host");
-        assert_eq!(components[1]["id"], "hop-1");
-        assert_eq!(components[1]["label"], "1 · 192.168.1.1");
-        assert!(components[1]["sublabel"].as_str().unwrap().contains("12.5 ms"));
-        assert_eq!(components[2]["id"], "hop-3");
-        let connections = json["connections"].as_array().unwrap();
-        assert_eq!(connections.len(), 2);
-        assert_eq!(connections[0]["from"], "noi");
-        assert_eq!(connections[0]["to"], "hop-1");
-        assert!(connections[0]["label"].as_str().unwrap().contains("12.5 ms"));
-        assert_eq!(connections[1]["to"], "hop-3");
-        assert!(connections[1]["label"].as_str().unwrap().contains("25.0 ms"));
     }
 
     #[test]
@@ -3352,13 +4147,16 @@ mod tests {
 
         app.add_session();
         assert_eq!(app.sections, Sections::default());
-        assert_eq!(app.sections, Sections {
-            hops: true,
-            rtt: true,
-            jitter: true,
-            bars: true,
-            gauges: true,
-        });
+        assert_eq!(
+            app.sections,
+            Sections {
+                hops: true,
+                rtt: true,
+                jitter: true,
+                bars: true,
+                gauges: true,
+            }
+        );
     }
 
     #[test]

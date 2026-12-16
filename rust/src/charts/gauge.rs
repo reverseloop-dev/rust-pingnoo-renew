@@ -13,6 +13,8 @@ pub struct GaugeSpec {
     pub warn: f64,
     pub bad: f64,
     pub decimals: u8,
+    /// `true` = bande invertite: valore alto = verde.
+    pub reversed: bool,
 }
 
 /// Valore mostrato, inseguito con easing esponenziale.
@@ -61,6 +63,19 @@ impl GaugeAnim {
 /// Limita `value` a `min..=max`.
 pub fn clamp_to_scale(value: f64, min: f64, max: f64) -> f64 {
     value.clamp(min, max)
+}
+
+/// Testo centrale del gauge: "-" per valori negativi (sonda senza risposte).
+pub fn gauge_value_text(spec: &GaugeSpec, value: f64) -> String {
+    if value < 0.0 {
+        "-".to_string()
+    } else {
+        format!(
+            "{:.digits$}",
+            clamp_to_scale(value, spec.min, spec.max),
+            digits = spec.decimals as usize
+        )
+    }
 }
 
 /// Tacca del valore: lunghezza in px, larghezza del tratto chiaro e bordo scuro.
@@ -116,9 +131,15 @@ pub fn draw(ui: &mut egui::Ui, spec: &GaugeSpec, value: f64, palette: &Palette) 
             arc(shown, to, 6.0, dim);
         }
     };
-    band(spec.min, spec.warn, palette.ok);
-    band(spec.warn, spec.bad, palette.warn);
-    band(spec.bad, spec.max, palette.bad);
+    if spec.reversed {
+        band(spec.min, spec.warn, palette.bad);
+        band(spec.warn, spec.bad, palette.warn);
+        band(spec.bad, spec.max, palette.ok);
+    } else {
+        band(spec.min, spec.warn, palette.ok);
+        band(spec.warn, spec.bad, palette.warn);
+        band(spec.bad, spec.max, palette.bad);
+    }
 
     let dir = egui::vec2(angle(shown).cos(), angle(shown).sin());
     let (p0, p1) = (
@@ -128,11 +149,10 @@ pub fn draw(ui: &mut egui::Ui, spec: &GaugeSpec, value: f64, palette: &Palette) 
     painter.line_segment([p0, p1], Stroke::new(TICK_BORDER, Color32::BLACK));
     painter.line_segment([p0, p1], Stroke::new(TICK_WIDTH, palette.text));
 
-    let digits = spec.decimals as usize;
     painter.text(
         center,
         Align2::CENTER_CENTER,
-        format!("{shown:.digits$}"),
+        gauge_value_text(spec, value),
         FontId::monospace(side * 0.20),
         palette.text,
     );
@@ -210,14 +230,28 @@ mod tests {
         assert!((value_angle(0.0, 0.0, 100.0) - start).abs() < 1e-6);
         assert!((value_angle(100.0, 0.0, 100.0) - (start + sweep)).abs() < 1e-6);
         assert!((value_angle(50.0, 0.0, 100.0) - (start + sweep * 0.5)).abs() < 1e-6);
-        assert_eq!(
-            value_angle(-10.0, 0.0, 100.0),
-            value_angle(0.0, 0.0, 100.0)
-        );
+        assert_eq!(value_angle(-10.0, 0.0, 100.0), value_angle(0.0, 0.0, 100.0));
         assert_eq!(
             value_angle(500.0, 0.0, 100.0),
             value_angle(100.0, 0.0, 100.0)
         );
+    }
+
+    #[test]
+    fn gauge_value_text_shows_dash_for_negative_and_clamps() {
+        let spec = GaugeSpec {
+            label: "Test",
+            unit: "ms",
+            min: 0.0,
+            max: 100.0,
+            warn: 30.0,
+            bad: 60.0,
+            decimals: 1,
+            reversed: false,
+        };
+        assert_eq!(gauge_value_text(&spec, -1.0), "-");
+        assert_eq!(gauge_value_text(&spec, 42.345), "42.3");
+        assert_eq!(gauge_value_text(&spec, 250.0), "100.0");
     }
 
     #[test]

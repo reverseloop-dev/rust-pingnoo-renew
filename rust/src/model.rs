@@ -237,6 +237,10 @@ mod tests {
         let mut hop = HopData::new(1, None);
         hop.replies = 3;
         hop.timeouts = 1;
-        assert!((hop.packet_loss() - 25.0).abs() < 1e-9, "{}", hop.packet_loss());
+        assert!(
+            (hop.packet_loss() - 25.0).abs() < 1e-9,
+            "{}",
+            hop.packet_loss()
+        );
     }
 }

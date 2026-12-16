@@ -1,8 +1,20 @@
 use std::time::Duration;
 
-fn args_from<I: IntoIterator<Item = std::ffi::OsString>>(
-    args: I,
-) -> Result<Vec<String>, String> {
+// glibc 2.43 ha ri-versato `atan2f` su GLIBC_2.43; lo reindirizzo alla vecchia
+// versione GLIBC_2.2.5, così l'AppImage continua a girare su glibc <= 2.35.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+core::arch::global_asm!(
+    r#"
+    .symver _atan2f_compat, atan2f@GLIBC_2.2.5
+    .globl atan2f
+    .type atan2f, @function
+atan2f:
+    jmp _atan2f_compat@PLT
+    .size atan2f, .-atan2f
+    "#
+);
+
+fn args_from<I: IntoIterator<Item = std::ffi::OsString>>(args: I) -> Result<Vec<String>, String> {
     args.into_iter()
         .map(|arg| {
             arg.into_string()
@@ -74,7 +86,11 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStringExt;
-            assert!(args_from(vec![OsString::from("--ping"), OsString::from_vec(vec![0xff])]).is_err());
+            assert!(args_from(vec![
+                OsString::from("--ping"),
+                OsString::from_vec(vec![0xff])
+            ])
+            .is_err());
         }
     }
 
@@ -85,10 +101,7 @@ mod tests {
             exit_after_arg(&args(&["--exit-after", "5"])),
             Ok(Some(Duration::from_secs(5)))
         );
-        assert_eq!(
-            exit_after_arg(&args(&["--ping", "1.1.1.1"])),
-            Ok(None)
-        );
+        assert_eq!(exit_after_arg(&args(&["--ping", "1.1.1.1"])), Ok(None));
         assert!(exit_after_arg(&args(&["--exit-after"])).is_err());
         assert!(exit_after_arg(&args(&["--exit-after", "abc"])).is_err());
         assert!(exit_after_arg(&args(&["--exit-after", "5", "6"])).is_err());

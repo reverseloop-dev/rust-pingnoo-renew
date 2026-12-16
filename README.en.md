@@ -49,6 +49,14 @@ When I saw that the original project had stalled, I decided to pick it up again 
 
 I hope you like it. As usual, if you have advice, reports or fixes, open a pull request or write to 4lbis@linuxmail.com
 
+## Video
+
+<p align="center">
+  <img src="docs/video/pingnoo-renew-demo.gif" alt="pingnoo-renew demo video (loop)" width="640">
+</p>
+
+*One minute tour of the app, looping: window and themes, hop table, Logstalgia panel, RTT and jitter lanes, bars, detail line with zoom, gauges, HTTP/DNS/MTU probes, chart export, PNG and offline HTML, web dashboard, settings and AppImage. The GIF above loops on GitHub; the 1280×720 25 fps MP4 version is at [docs/video/pingnoo-renew-demo.mp4](docs/video/pingnoo-renew-demo.mp4).*
+
 ## The window, section by section
 
 The five sections can be collapsed with a grey arrow to the right of the title, all open on start-up; a single scroll bar runs down the left side of the window.
@@ -219,6 +227,25 @@ A click on the bar selects the hop.
 
 *Each with its value tick inside the green band.*
 
+### HTTP/HTTPS, DNS and MTU probes
+
+<img src="docs/screenshots/sonde.png" alt="HTTP, DNS and MTU probes in the gauge row and detail line">
+
+*The extra probes in the lower band:*
+
+- **1** `HTTP (ms)`, `DNS (ms)` and `MTU (B)` gauges in a second row, with the probe name in small text underneath (`example.com`, `google.it`, `percorso`)
+- **2** the detail line with three series: light blue RTT, violet HTTP, orange DNS
+- **3** automatic zoom: 1000 ms when the host is a domain, 100 ms when it is an IP
+
+*Settings → Sonde: the HTTP/HTTPS URL field (empty = probe off, e.g. `https://example.com/`; HEAD request with GET fallback, 5 s timeout) and the `Sonda DNS` checkbox, enabled by default (A query for the session host name against the system resolver, first IPv4 nameserver; skipped when the Host field is an IP). The MTU probe (PMTUD over UDP with DF, unprivileged) is always on: it measures the path MTU in bytes, 1280–1500 scale with reversed bands (red below 1380, yellow 1380–1480, green from 1480). Probes start after discovery, at the session interval, and are saved in the session file. In the app and the live web dashboard the three lines are coloured and solid; in print files (PNG and offline HTML) colours are darker and line styles differ: RTT solid, HTTP dashed, DNS dotted, with a legend.*
+
+<img src="docs/screenshots/sonde-impostazioni.png" alt="Sonde section in Settings">
+
+*The Settings window, Sonde section:*
+
+- **1** the HTTP/HTTPS probe URL field
+- **2** the DNS probe checkbox (A query for the session host)
+
 ### Timeline and mini-map
 
 <img src="docs/screenshots/timeline.png" alt="timeline and mini-map">
@@ -291,8 +318,8 @@ Two rules combine: a list of user-supplied regular expressions and automatic det
 *The `Web: OFFLINE/ONLINE` button next to Settings turns on the dashboard: it listens on all interfaces (`0.0.0.0:8080`, a free port if occupied), with no password, reachable at `http://<ip>:<port>`; it is meant for the LAN but stays exposed beyond it if the host has public IPs.*
 
 - **1** the hop table
-- **2** the round gauges in real time
-- **3** the detail line with the same controls as the app: 1000/400/200/100 ms (default 100), Ondulata/Spigoli; at the bottom the strip of TTL cells
+- **2** the round gauges in real time, with the HTTP/DNS/MTU second row when the probes are active
+- **3** the detail line with the same controls as the app: 1000/400/200/100 ms (default 100), Ondulata/Spigoli, plus the extra HTTP (violet) and DNS (orange) lines, solid and coloured in the live view; at the bottom the strip of TTL cells
 
 *The `Scarica HTML` link in the header downloads a snapshot of the current moment that looks like the dashboard and opens offline (no network), as a file named `pingnoo-snapshot-reverseloop_dev.html`: where the browser allows it asks where to save, otherwise it uses the browser download.*
 
@@ -300,7 +327,7 @@ Two rules combine: a list of user-supplied regular expressions and automatic det
 
 <img src="docs/screenshots/web-offline.png" alt="offline HTML snapshot, print ready">
 
-*The HTML snapshot downloaded with `Scarica HTML`: white background and dark text, meant for printing on white paper; gauges, detail line, 1000/400/200/100 buttons (default 100) and table stay identical and readable.*
+*The HTML snapshot downloaded with `Scarica HTML`: white background and dark text, meant for printing on white paper; gauges (including the HTTP/DNS/MTU second row with the probe name), the detail line with the three lines distinguished in print (RTT solid, HTTP dashed, DNS dotted, darker colours) and its legend, the 1000/400/200/100 buttons (default 100) and the table stay readable.*
 
 ## Chart export (PNG)
 
@@ -315,7 +342,7 @@ Two rules combine: a list of user-supplied regular expressions and automatic det
 
 <img src="docs/screenshots/export-png.png" alt="exported PNG, a single white file">
 
-*The exported PNG: a single `pingnoo-grafici-reverseloop_dev.png` file with all selected charts stacked vertically, the same time range on every chart, white background and dark text for printing on paper. Every chart carries the header `il mio host -> <target>` and the interval `dal <date and time> al <date and time> UTC`.*
+*The exported PNG: a single `pingnoo-grafici-reverseloop_dev.png` file with all selected charts stacked vertically, the same time range on every chart, white background and dark text for printing on paper. The PNG includes the extra HTTP/DNS/MTU gauges with the probe name and, in the detail line, the three lines distinguished for print (RTT solid, HTTP dashed, DNS dotted, darker colours) with a legend. Every chart carries the header `il mio host -> <target>` and the interval `dal <date and time> al <date and time> UTC`.*
 
 ## Command line
 
@@ -345,7 +372,7 @@ You need a Rust toolchain with the 2021 edition and the runtime libraries listed
 cd rust && cargo build --release
 ```
 
-The binary is `rust/target/release/pingnoo-renew`. Run it without arguments for the GUI; `--ping` and `--traceroute` run headless. Direct dependencies are few: `eframe` 0.38 with the `glow` backend, `egui_plot` 0.39, `libc`, plus `regex`, `serde` and `serde_json` added in this phase.
+The binary is `rust/target/release/pingnoo-renew`. Run it without arguments for the GUI; `--ping` and `--traceroute` run headless. Direct dependencies are few: `eframe` 0.38 with the `glow` backend, `egui_plot` 0.39, `libc`, `regex`, `serde` and `serde_json`, plus `ureq` 2 (rustls) for the HTTP/HTTPS probe, `rfd` 0.18 for the save dialog and `png` 0.18 for export.
 
 </details>
 
@@ -399,7 +426,7 @@ The session file is JSON: host, interval, `started_epoch`, and per hop TTL, addr
 <details>
 <summary>Saved settings</summary>
 
-Preferences live in `~/.config/pingnoo-renew/settings.json` (or under `$XDG_CONFIG_HOME`), as readable JSON. They hold the theme, the interface scale (default 1.25, limited to 1.0–2.0), the interval, the six RTT, jitter and loss thresholds, the alert threshold, the masking switch, the public-IP flag and the regex list. Missing fields in an old file fall back to their defaults, so an upgrade never breaks the file.
+Preferences live in `~/.config/pingnoo-renew/settings.json` (or under `$XDG_CONFIG_HOME`), as readable JSON. They hold the theme, the interface scale (default 1.25, limited to 1.0–2.0), the interval, the six RTT, jitter and loss thresholds, the alert threshold, the masking switch, the public-IP flag, the regex list, the HTTP probe URL (`http_probe_url`, empty = off) and the DNS probe (`dns_probe`, enabled by default). Missing fields in an old file fall back to their defaults, so an upgrade never breaks the file.
 
 </details>
 

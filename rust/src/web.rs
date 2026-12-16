@@ -21,6 +21,10 @@ pub struct Snapshot {
     pub jitter_ms: f64,
     pub samples: Vec<SampleRow>,
     pub selected: String,
+    #[serde(default)]
+    pub extras: Vec<ExtraSeriesRow>,
+    #[serde(default)]
+    pub path_mtu: Option<u16>,
 }
 
 impl Default for Snapshot {
@@ -37,8 +41,19 @@ impl Default for Snapshot {
             jitter_ms: -1.0,
             samples: Vec::new(),
             selected: String::new(),
+            extras: Vec::new(),
+            path_mtu: None,
         }
     }
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct ExtraSeriesRow {
+    pub kind: String,
+    pub label: String,
+    pub target: String,
+    pub value_ms: f64,
+    pub samples: Vec<SampleRow>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -164,31 +179,47 @@ fn handle_conn(stream: TcpStream, snap: &Arc<Mutex<Snapshot>>) -> std::io::Resul
         }
         Err(e) => return Err(e),
     }
-    let path = line
-        .split_whitespace()
-        .nth(1)
-        .unwrap_or("/")
-        .to_string();
+    let path = line.split_whitespace().nth(1).unwrap_or("/").to_string();
     let mut out = stream;
-    let (status, ctype, body) = match path.as_str() {
-        "/" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),
+    let (status, ctype, body, extra) = match path.as_str() {
+        "/" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string(), ""),
+        "/snapshot.html" => {
+            let json = serde_json::to_string(&*snap.lock().unwrap_or_else(|e| e.into_inner()))
+                .unwrap_or_else(|_| "{}".to_string());
+            (
+                "200 OK",
+                "text/html; charset=utf-8",
+                offline_page(&json),
+                "Content-Disposition: attachment; filename=\"pingnoo-snapshot-reverseloop_dev.html\"\r\n",
+            )
+        }
         "/data.json" => {
             let json = serde_json::to_string(&*snap.lock().unwrap_or_else(|e| e.into_inner()))
                 .unwrap_or_else(|_| "{}".to_string());
-            ("200 OK", "application/json", json)
+            ("200 OK", "application/json", json, "")
         }
         _ => (
             "404 Not Found",
             "text/plain; charset=utf-8",
             "404 Not Found".to_string(),
+            "",
         ),
     };
     write!(
         out,
-        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )?;
     out.flush()
+}
+
+/// Standalone copy of the dashboard with the snapshot embedded; works from file://.
+pub fn offline_page(json: &str) -> String {
+    let escaped = json.replace('<', "\\u003c");
+    PAGE.replacen("<script>\nconst $ = id =>", &format!("<script>const SNAPSHOT = {escaped};</script>\n<script>\nconst $ = id =>"), 1)
+        .replacen("poll();\nsetInterval(poll, 1000);", "render(SNAPSHOT);", 1)
+        .replacen("const PRINT_MODE = false;", "const PRINT_MODE = true;", 1)
+        .replacen("</head>", "<style>\nbody { background: #fff; color: #111; }\n.meta { color: #555; }\n.gauge .label { color: #555; }\n.gauge text { fill: #111; }\n.gauge svg line { stroke: #111; }\n.gauge svg circle { fill: #111; }\n.gauge svg path[stroke=\"#1e2430\"] { stroke: #ddd; }\n.detail h2 { color: #555; }\n.detail svg { background: #fff; }\n.detail text { fill: #555; }\n.detail svg line { stroke: #ddd; }\n.detail svg path[stroke=\"#4fc3f7\"] { stroke: #1565c0; }\n.legend { color:#555; } .gauge .target { color:#555; }\n.zoom button { background: #fff; color: #333; border-color: #ccc; }\n.zoom button.active { background: #1565c0; color: #fff; border-color: #1565c0; }\nth, td { border-bottom-color: #ddd; }\nth { color: #333; }\n</style>\n</head>", 1)
 }
 
 const PAGE: &str = r##"<!DOCTYPE html>
@@ -208,6 +239,8 @@ header h1 { margin: 0; font-size: 18px; }
 .gauge svg { width: 100%; max-width: 150px; height: auto; }
 .gauge text { fill: #e6e9ef; font: 600 16px system-ui, sans-serif; text-anchor: middle; }
 .gauge .label { color: #9aa4b2; }
+.gauge .target { color:#9aa4b2; font-size:11px; }
+.legend { display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin:4px 0; font-size:11px; color:#9aa4b2; } .legend .li { display:inline-flex; align-items:center; gap:4px; } .legend .sw { display:inline-block; width:24px; height:0; border-top:2px solid currentColor; } .legend .sw.dash { border-top-style:dashed; } .legend .sw.dot { border-top-style:dotted; }
 .detail { margin-bottom: 16px; }
 .detail h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: #9aa4b2; }
 .detail svg { width: 100%; height: auto; display: block; background: #151a23; border-radius: 6px; }
@@ -228,22 +261,26 @@ th { color: #9aa4b2; font-weight: 600; }
   <span class="meta" id="host"></span>
   <span class="meta" id="status"></span>
   <span class="meta" id="interval"></span>
+  <a class="meta" id="snapshot-link" href="/snapshot.html" download="pingnoo-snapshot-reverseloop_dev.html">Scarica HTML</a>
 </header>
 <div class="gauges">
   <div class="gauge"><svg id="gauge_loss" viewBox="0 0 120 120"></svg><span class="label">Perdita %</span></div>
   <div class="gauge"><svg id="gauge_rtt" viewBox="0 0 120 120"></svg><span class="label">RTT medio ms</span></div>
   <div class="gauge"><svg id="gauge_jit" viewBox="0 0 120 120"></svg><span class="label">Jitter ms</span></div>
 </div>
+<div class="gauges" id="gauges-extra"></div>
 <div class="detail">
   <h2 id="detail-title">Dettaglio</h2>
+  <div class="legend" id="detail-legend"></div>
   <svg id="detail" viewBox="0 0 600 200">
     <g id="detail-axes"></g>
     <g id="detail-draw"></g>
   </svg>
-  <div class="zoom" id="detail-zoom" data-default="200">
+  <div class="zoom" id="detail-zoom" data-default="100">
+    <button data-ms="1000">1000 ms</button>
     <button data-ms="400">400 ms</button>
-    <button data-ms="200" class="active">200 ms</button>
-    <button data-ms="100">100 ms</button>
+    <button data-ms="200">200 ms</button>
+    <button data-ms="100" class="active">100 ms</button>
   </div>
   <div class="zoom" id="detail-mode" data-default="wavy">
     <button data-mode="wavy" class="active">Ondulata</button>
@@ -258,6 +295,8 @@ th { color: #9aa4b2; font-weight: 600; }
 <script>
 const $ = id => document.getElementById(id);
 const NS = 'http://www.w3.org/2000/svg';
+const PRINT_MODE = false;
+const LINE = { rtt: PRINT_MODE ? '#1565c0' : '#4fc3f7', http: PRINT_MODE ? '#6D28D9' : '#A78BFA', dns: PRINT_MODE ? '#C2410C' : '#FB923C' };
 const num = v => (v < 0 ? '-' : v.toFixed(2));
 const GAUGES = [
   { id: 'loss', key: 'loss_pct', max: 10, unit: ' %', bands: [[0, 1, '#3ba55d'], [1, 5, '#b58900'], [5, 10, '#c62828']] },
@@ -312,9 +351,18 @@ function cellColor(v) {
   if (v < 100) return '#b58900';
   return '#c62828';
 }
-let ymax = 200;
+let ymax = 100;
+let zoomUser = false;
 let lineMode = 'wavy';
 let lastSnap = null;
+function autoZoom(host) {
+  if (zoomUser) return;
+  const ip = /^\d+\.\d+\.\d+\.\d+$/.test(host || '');
+  ymax = ip ? 100 : 1000;
+  for (const b of document.querySelectorAll('#detail-zoom button')) {
+    b.classList.toggle('active', Number(b.dataset.ms) === ymax);
+  }
+}
 function setZoom(ms) {
   ymax = ms;
   for (const b of document.querySelectorAll('#detail-zoom button')) {
@@ -323,7 +371,7 @@ function setZoom(ms) {
   if (lastSnap) renderDetail(lastSnap);
 }
 for (const b of document.querySelectorAll('#detail-zoom button')) {
-  b.addEventListener('click', () => setZoom(Number(b.dataset.ms)));
+  b.addEventListener('click', () => { zoomUser = true; setZoom(Number(b.dataset.ms)); });
 }
 function setMode(mode) {
   lineMode = mode;
@@ -382,13 +430,33 @@ function renderAxes() {
 }
 function renderDetail(s) {
   $('detail-title').textContent = s.selected ? 'Dettaglio · ' + s.selected : 'Dettaglio';
+  const lg = $('detail-legend');
+  lg.textContent = '';
+  const legItem = (color, cls, text) => {
+    const li = document.createElement('span');
+    li.className = 'li';
+    li.style.color = color;
+    const sw = document.createElement('span');
+    sw.className = 'sw' + (cls ? ' ' + cls : '');
+    li.appendChild(sw);
+    li.appendChild(document.createTextNode(text));
+    lg.appendChild(li);
+  };
+  const extras = s.extras || [];
+  legItem(LINE.rtt, '', 'RTT');
+  if (extras.some(e => e.kind === 'http')) legItem(LINE.http, PRINT_MODE ? 'dash' : '', 'HTTP');
+  if (extras.some(e => e.kind === 'dns')) legItem(LINE.dns, PRINT_MODE ? 'dot' : '', 'DNS');
+  legItem('#e53935', '', 'Timeout');
+  const smp = (s.samples || []).filter(p => typeof p.t === 'number' && isFinite(p.t));
+  const allTs = smp.map(p => p.t);
+  for (const ex of extras) for (const p of (ex.samples || [])) if (typeof p.t === 'number' && isFinite(p.t)) allTs.push(p.t);
+  if (!allTs.length) return;
+  const t0 = Math.min(...allTs), t1 = Math.max(...allTs);
   renderAxes();
   const g = $('detail-draw');
   g.textContent = '';
-  const smp = (s.samples || []).filter(p => typeof p.t === 'number' && isFinite(p.t));
-  if (!smp.length) return;
   const L = 44, T = 12, pw = 544, ph = 162;
-  const t0 = smp[0].t, t1 = smp[smp.length - 1].t, span = (t1 - t0) || 1;
+  const span = (t1 - t0) || 1;
   const X = t => L + (t - t0) / span * pw;
   // shortcut: RTT above ymax clamped to top of the axis; zoom changes ymax.
   const Y = v => T + ph - Math.max(0, Math.min(ymax, v)) / ymax * ph;
@@ -404,8 +472,26 @@ function renderDetail(s) {
     const e = document.createElementNS(NS, 'path');
     e.setAttribute('d', d);
     e.setAttribute('fill', 'none');
-    e.setAttribute('stroke', '#4fc3f7');
+    e.setAttribute('stroke', LINE.rtt);
     e.setAttribute('stroke-width', 1.5);
+    g.appendChild(e);
+  }
+  for (const ex of (s.extras || [])) {
+    const esegs = [];
+    let ecur = null;
+    for (const p of (ex.samples || [])) {
+      if (typeof p.t !== 'number' || !isFinite(p.t) || !(p.rtt_ms >= 0)) { ecur = null; continue; }
+      if (!ecur) { ecur = []; esegs.push(ecur); }
+      ecur.push([X(p.t), Y(p.rtt_ms)]);
+    }
+    const ed = polylineD(esegs);
+    if (!ed) continue;
+    const e = document.createElementNS(NS, 'path');
+    e.setAttribute('d', ed);
+    e.setAttribute('fill', 'none');
+    e.setAttribute('stroke', ex.kind === 'dns' ? LINE.dns : LINE.http);
+    e.setAttribute('stroke-width', 1.5);
+    if (PRINT_MODE) e.setAttribute('stroke-dasharray', ex.kind === 'dns' ? '1 4' : '6 4');
     g.appendChild(e);
   }
   for (const p of smp) {
@@ -418,12 +504,59 @@ function renderDetail(s) {
     g.appendChild(c);
   }
 }
+function renderExtraGauges(s) {
+  const box = $('gauges-extra');
+  box.textContent = '';
+  const gauge = (label, target, text, f, bands) => {
+    const div = document.createElement('div');
+    div.className = 'gauge';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 120 120');
+    div.appendChild(svg);
+    const lb = document.createElement('span');
+    lb.className = 'label';
+    lb.textContent = label;
+    div.appendChild(lb);
+    if (target) {
+      const tg = document.createElement('span');
+      tg.className = 'target';
+      tg.textContent = target;
+      div.appendChild(tg);
+    }
+    box.appendChild(div);
+    add(svg, 'path', { d: arc(0, 1), fill: 'none', stroke: '#1e2430', 'stroke-width': 8, 'stroke-linecap': 'round' });
+    const cl = v => Math.max(0, Math.min(1, v));
+    for (const [a, b, col] of bands) {
+      const f0 = cl(a), f1 = cl(b);
+      if (f1 <= f0) continue;
+      add(svg, 'path', { d: arc(f0, f1), fill: 'none', stroke: col, 'stroke-width': 8 });
+    }
+    const [x2, y2] = pt(cl(f), R - 10);
+    add(svg, 'line', { x1: CX, y1: CY, x2: x2.toFixed(2), y2: y2.toFixed(2), stroke: '#e6e9ef', 'stroke-width': 2.5, 'stroke-linecap': 'round' });
+    add(svg, 'circle', { cx: CX, cy: CY, r: 3, fill: '#e6e9ef' });
+    const t = add(svg, 'text', { x: CX, y: CY - 10 });
+    t.textContent = text;
+  };
+  for (const ex of (s.extras || [])) {
+    const v = ex.value_ms;
+    const max = Math.max(200, Math.ceil(Math.max(0, v) * 1.5 / 10) * 10);
+    gauge(ex.label + ' (ms)', ex.target, v < 0 ? '-' : v.toFixed(1) + ' ms', Math.max(0, v) / max,
+      [[0, 30 / max, '#3ba55d'], [30 / max, Math.min(100, max) / max, '#b58900'], [100 / max, 1, '#c62828']]);
+  }
+  if (s.path_mtu != null) {
+    const v = s.path_mtu, mn = 1280, mx = 1500;
+    gauge('MTU (B)', 'percorso', v.toFixed(0) + ' B', (v - mn) / (mx - mn),
+      [[0, (1380 - mn) / (mx - mn), '#c62828'], [(1380 - mn) / (mx - mn), (1480 - mn) / (mx - mn), '#b58900'], [(1480 - mn) / (mx - mn), 1, '#3ba55d']]);
+  }
+}
 function render(s) {
   lastSnap = s;
   $('host').textContent = s.host || '';
   $('status').textContent = s.status || '';
   $('interval').textContent = s.interval || '';
   for (const g of GAUGES) setGauge(g, s[g.key]);
+  renderExtraGauges(s);
+  autoZoom(s.host);
   renderDetail(s);
   const tbody = $('hops');
   tbody.textContent = '';
@@ -451,6 +584,32 @@ async function poll() {
     if (r.ok) render(await r.json());
   } catch (_) {}
 }
+async function saveSnapshot(ev) {
+  if (typeof SNAPSHOT !== 'undefined') return; // offline: comportamento predefinito del link
+  if (!window.showSaveFilePicker) return; // fallback: download classico del link
+  ev.preventDefault();
+  const name = 'pingnoo-snapshot-reverseloop_dev.html';
+  try {
+    const res = await fetch('/snapshot.html', { cache: 'no-store' });
+    if (!res.ok) throw new Error('fetch');
+    const blob = await res.blob();
+    const handle = await window.showSaveFilePicker({
+      suggestedName: name,
+      types: [{ description: 'HTML', accept: { 'text/html': ['.html'] } }],
+    });
+    const writable = await handle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+  } catch (e) {
+    if (e && e.name === 'AbortError') return; // annullato dall'utente
+    const a = document.createElement('a');
+    a.href = '/snapshot.html';
+    a.download = name;
+    a.click();
+  }
+}
+const snapLink = document.getElementById('snapshot-link');
+if (snapLink) snapLink.addEventListener('click', saveSnapshot);
 initGauges();
 renderAxes();
 poll();
@@ -487,10 +646,18 @@ mod tests {
             rtt_avg_ms: 11.0,
             jitter_ms: 1.5,
             samples: vec![
-                SampleRow { t: 1.0, rtt_ms: 10.5 },
-                SampleRow { t: 2.0, rtt_ms: -1.0 },
+                SampleRow {
+                    t: 1.0,
+                    rtt_ms: 10.5,
+                },
+                SampleRow {
+                    t: 2.0,
+                    rtt_ms: -1.0,
+                },
             ],
             selected: "ttl=1 · 192.168.1.1".into(),
+            extras: Vec::new(),
+            path_mtu: None,
         }
     }
 
@@ -498,18 +665,38 @@ mod tests {
     fn snapshot_serializes_to_json() {
         let json = serde_json::to_string(&sample_snapshot()).unwrap();
         for key in [
-            "host", "running", "interval", "status", "theme", "hops", "loss_pct",
-            "rtt_avg_ms", "jitter_ms", "ttl", "addr", "hostname", "last_ms",
-            "min_ms", "avg_ms", "max_ms",
+            "host",
+            "running",
+            "interval",
+            "status",
+            "theme",
+            "hops",
+            "loss_pct",
+            "rtt_avg_ms",
+            "jitter_ms",
+            "ttl",
+            "addr",
+            "hostname",
+            "last_ms",
+            "min_ms",
+            "avg_ms",
+            "max_ms",
         ] {
-            assert!(json.contains(&format!("\"{key}\"")), "missing {key} in {json}");
+            assert!(
+                json.contains(&format!("\"{key}\"")),
+                "missing {key} in {json}"
+            );
         }
     }
 
     #[test]
     fn snapshot_serializes_samples() {
         let json = serde_json::to_string(&sample_snapshot()).unwrap();
-        for key in ["\"samples\"", "\"rtt_ms\":-1.0", "\"selected\":\"ttl=1 · 192.168.1.1\""] {
+        for key in [
+            "\"samples\"",
+            "\"rtt_ms\":-1.0",
+            "\"selected\":\"ttl=1 · 192.168.1.1\"",
+        ] {
             assert!(json.contains(key), "missing {key} in {json}");
         }
         assert_eq!(sample_snapshot().samples.len(), 2);
@@ -519,7 +706,12 @@ mod tests {
     fn page_contains_gauge_and_detail_svg() {
         assert!(PAGE.contains("<svg"), "no <svg in PAGE");
         for id in [
-            "gauge_loss", "gauge_rtt", "gauge_jit", "detail", "detail-draw", "detail-title",
+            "gauge_loss",
+            "gauge_rtt",
+            "gauge_jit",
+            "detail",
+            "detail-draw",
+            "detail-title",
         ] {
             assert!(PAGE.contains(&format!("id=\"{id}\"")), "missing id {id}");
         }
@@ -527,11 +719,30 @@ mod tests {
 
     #[test]
     fn page_contains_zoom_buttons_and_default() {
-        for label in [">400 ms</button>", ">200 ms</button>", ">100 ms</button>"] {
+        for label in [
+            ">1000 ms</button>",
+            ">400 ms</button>",
+            ">200 ms</button>",
+            ">100 ms</button>",
+        ] {
             assert!(PAGE.contains(label), "missing zoom button {label}");
         }
-        assert!(PAGE.contains("data-default=\"200\""), "missing default 200");
-        assert!(PAGE.contains("let ymax = 200;"), "missing ymax default");
+        assert!(PAGE.contains("data-default=\"100\""), "missing default 100");
+        assert!(PAGE.contains("let ymax = 100;"), "missing ymax default");
+    }
+
+    #[test]
+    fn page_auto_zooms_domains_to_1000_until_user_clicks() {
+        assert!(PAGE.contains("let zoomUser = false;"), "missing zoomUser");
+        assert!(PAGE.contains("zoomUser = true;"), "click does not mark zoomUser");
+        assert!(
+            PAGE.contains("ymax = ip ? 100 : 1000;"),
+            "missing 1000 default for domains"
+        );
+        assert!(
+            PAGE.contains("/^\\d+\\.\\d+\\.\\d+\\.\\d+$/"),
+            "missing IPv4 detection"
+        );
     }
 
     #[test]
@@ -539,7 +750,129 @@ mod tests {
         for label in [">Ondulata</button>", ">Spigoli</button>"] {
             assert!(PAGE.contains(label), "missing line mode button {label}");
         }
-        assert!(PAGE.contains("let lineMode = 'wavy';"), "missing wavy default");
+        assert!(
+            PAGE.contains("let lineMode = 'wavy';"),
+            "missing wavy default"
+        );
+    }
+
+    #[test]
+    fn offline_page_embeds_snapshot_and_skips_poll() {
+        let page = offline_page(r#"{"host":"example.test"}"#);
+        assert!(page.contains("const SNAPSHOT = {"), "no SNAPSHOT const");
+        assert!(
+            page.contains(r#""host":"example.test""#),
+            "snapshot json missing"
+        );
+        assert!(page.contains("render(SNAPSHOT)"), "no render(SNAPSHOT)");
+        assert!(
+            !page.contains("setInterval(poll"),
+            "poll still scheduled offline"
+        );
+    }
+
+    #[test]
+    fn offline_page_escapes_script_tag() {
+        let page = offline_page(r#"{"host":"</script><script>"}"#);
+        assert!(
+            !page.contains("</script><script>"),
+            "script tag not escaped"
+        );
+        assert!(page.contains(r"\u003c/script>"), "escaped tag missing");
+    }
+
+    #[test]
+    fn offline_page_is_light_for_print() {
+        let page = offline_page("{}");
+        assert!(page.contains("background: #fff"), "no light override");
+        assert!(
+            page.find("background: #fff").unwrap() > page.find("</style>").unwrap(),
+            "override must come after original style"
+        );
+        assert!(
+            !PAGE.contains("background: #fff"),
+            "live page must stay dark"
+        );
+    }
+
+    #[test]
+    fn page_has_extra_gauges_and_legend() {
+        for needle in [
+            "id=\"gauges-extra\"",
+            "id=\"detail-legend\"",
+            "renderExtraGauges",
+            "PRINT_MODE = false",
+            "stroke-dasharray",
+        ] {
+            assert!(PAGE.contains(needle), "missing {needle} in PAGE");
+        }
+    }
+
+    #[test]
+    fn page_detail_view_includes_extra_samples_in_time_range() {
+        assert!(PAGE.contains("ex.samples"), "detail ignores extra samples");
+        assert!(
+            PAGE.contains("const t0 = Math.min(...allTs), t1 = Math.max(...allTs);"),
+            "detail time range does not span hop and extra samples"
+        );
+    }
+
+    #[test]
+    fn offline_page_uses_print_mode_and_dashes() {
+        let page = offline_page("{}");
+        assert!(page.contains("PRINT_MODE = true"), "no print mode");
+        assert!(!page.contains("PRINT_MODE = false"), "print mode not replaced");
+        assert!(page.contains("stroke-dasharray"), "no dasharray");
+        assert!(
+            page.contains(".legend { color:#555; }"),
+            "no print legend color"
+        );
+    }
+
+    #[test]
+    fn page_has_download_link() {
+        assert!(PAGE.contains("href=\"/snapshot.html\""), "no snapshot link");
+        assert!(PAGE.contains("Scarica HTML"), "no link label");
+        assert!(PAGE.contains("id=\"snapshot-link\""), "no snapshot link id");
+    }
+
+    #[test]
+    fn page_prompts_where_to_save_snapshot() {
+        assert!(PAGE.contains("showSaveFilePicker"), "no save picker");
+        assert!(PAGE.contains("saveSnapshot"), "no save handler");
+        assert!(PAGE.contains("id=\"snapshot-link\""), "no snapshot link id");
+        let offline = offline_page("{}");
+        assert!(offline.contains("showSaveFilePicker"), "offline lost picker");
+        assert!(offline.contains("typeof SNAPSHOT"), "offline guard missing");
+    }
+
+    #[test]
+    fn server_serves_offline_snapshot() {
+        let srv = WebServer::start(0).expect("start");
+        let addr = srv.addr();
+        srv.update(sample_snapshot());
+        let mut stream = TcpStream::connect(addr).expect("connect");
+        stream
+            .write_all(
+                b"GET /snapshot.html HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+        let mut resp = String::new();
+        stream.read_to_string(&mut resp).unwrap();
+        srv.stop();
+        assert!(resp.contains("200 OK"), "{resp}");
+        assert!(
+            resp.contains("Content-Disposition: attachment; filename=\"pingnoo-snapshot-reverseloop_dev.html\""),
+            "{resp}"
+        );
+        assert!(
+            resp.contains("const SNAPSHOT ="),
+            "no SNAPSHOT const in {resp}"
+        );
+        assert!(
+            resp.contains(r#""host":"example.test""#),
+            "host missing in {resp}"
+        );
     }
 
     #[test]
@@ -558,8 +891,7 @@ mod tests {
                 let mut cur = ifap;
                 while !cur.is_null() {
                     let ifa = &*cur;
-                    if !ifa.ifa_addr.is_null()
-                        && (*ifa.ifa_addr).sa_family == libc::AF_INET as u16
+                    if !ifa.ifa_addr.is_null() && (*ifa.ifa_addr).sa_family == libc::AF_INET as u16
                     {
                         let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
                         let v4 = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
@@ -588,14 +920,15 @@ mod tests {
         let t0 = std::time::Instant::now();
         srv.stop();
         let elapsed = t0.elapsed();
-        assert!(
-            elapsed < Duration::from_secs(3),
-            "stop took {:?}",
-            elapsed
-        );
+        assert!(elapsed < Duration::from_secs(3), "stop took {:?}", elapsed);
         drop(silent);
         let rebound = TcpListener::bind(("0.0.0.0", addr.port()));
-        assert!(rebound.is_ok(), "port {} still busy: {:?}", addr.port(), rebound.err());
+        assert!(
+            rebound.is_ok(),
+            "port {} still busy: {:?}",
+            addr.port(),
+            rebound.err()
+        );
     }
 
     #[test]
@@ -612,7 +945,12 @@ mod tests {
         srv.stop();
         assert!(resp.contains("200 OK"), "{resp}");
         assert!(resp.contains("application/json"), "{resp}");
-        for key in ["\"host\":\"example.test\"", "\"last_ms\":12.5", "\"ttl\":1", "\"loss_pct\":0.0"] {
+        for key in [
+            "\"host\":\"example.test\"",
+            "\"last_ms\":12.5",
+            "\"ttl\":1",
+            "\"loss_pct\":0.0",
+        ] {
             assert!(resp.contains(key), "missing {key} in {resp}");
         }
     }

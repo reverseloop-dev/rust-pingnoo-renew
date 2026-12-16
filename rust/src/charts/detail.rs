@@ -3,8 +3,52 @@
 use eframe::egui;
 use egui_plot::{Axis, AxisHints, Line, MarkerShape, Plot, Points};
 
-use crate::model::HopData;
+use std::collections::VecDeque;
+
+use crate::model::{HopData, Sample};
 use crate::theme::Palette;
+
+/// Stile del tratto delle serie extra (solo export/HTML offline).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtraDash {
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+/// Stile `egui_plot` corrispondente a [`ExtraDash`]; testabile senza UI.
+pub fn plot_style(dash: ExtraDash) -> egui_plot::LineStyle {
+    match dash {
+        ExtraDash::Solid => egui_plot::LineStyle::Solid,
+        ExtraDash::Dashed => egui_plot::LineStyle::Dashed { length: 8.0 },
+        ExtraDash::Dotted => egui_plot::LineStyle::Dotted { spacing: 4.0 },
+    }
+}
+
+/// Serie extra (HTTP/DNS) disegnata sopra il grafico RTT.
+pub struct ExtraSeries<'a> {
+    pub label: &'a str,
+    pub color: egui::Color32,
+    pub samples: &'a VecDeque<Sample>,
+    pub dash: ExtraDash,
+}
+
+/// Ancora la fine della vista all'ultimo campione disponibile, senza superare `view.1`.
+pub fn anchor_view(latest: Option<f64>, view: (f64, f64)) -> (f64, f64) {
+    match latest {
+        Some(t) if t.is_finite() && t > view.0 && t < view.1 => (view.0, t),
+        _ => view,
+    }
+}
+
+/// Punti `[t, ms]` della serie extra dentro la finestra visibile.
+fn extra_points(samples: &VecDeque<Sample>, view: (f64, f64)) -> Vec<[f64; 2]> {
+    samples
+        .iter()
+        .filter(|s| s.t >= view.0 && s.t <= view.1)
+        .filter_map(|s| s.rtt.map(|v| [s.t, v * 1000.0]))
+        .collect()
+}
 
 /// Etichetta dell'asse X: frecce indietro/avanti attorno alla parola.
 pub const X_AXIS_LABEL: &str = "◀ Secondi ▶";
@@ -126,16 +170,17 @@ fn timeout_marker() -> MarkerShape {
     MarkerShape::Cross
 }
 
-/// Livello di zoom verticale, limitato a 0..=2.
+/// Livello di zoom verticale, limitato a 0..=3.
 pub fn clamp_zoom_level(level: i32) -> u8 {
-    level.clamp(0, 2) as u8
+    level.clamp(0, 3) as u8
 }
 
 /// (limite massimo Y, passo griglia) per il livello di zoom.
 pub fn y_axis_scale(level: u8) -> (f64, f64) {
     match clamp_zoom_level(i32::from(level)) {
-        0 => (400.0, 40.0),
-        1 => (200.0, 20.0),
+        0 => (1000.0, 100.0),
+        1 => (400.0, 40.0),
+        2 => (200.0, 20.0),
         _ => (100.0, 10.0),
     }
 }
@@ -178,12 +223,12 @@ impl DetailCache {
             rtt: Vec::new(),
             lost: Vec::new(),
             recomputations: 0,
-            zoom_level: 1,
+            zoom_level: 3,
             scroll_accum: 0.0,
         }
     }
 
-    /// Applica la rotella: una tacca cambia un livello, limitato a 0..=2.
+    /// Applica la rotella: una tacca cambia un livello, limitato a 0..=3.
     fn apply_scroll(&mut self, delta: f32) {
         if !delta.is_finite() {
             return;
@@ -201,7 +246,7 @@ impl DetailCache {
         self.zoom_level
     }
 
-    /// Imposta il livello di zoom, limitato a 0..=2.
+    /// Imposta il livello di zoom, limitato a 0..=3.
     pub fn set_zoom(&mut self, level: u8) {
         self.zoom_level = clamp_zoom_level(i32::from(level));
     }
@@ -235,15 +280,18 @@ impl DetailCache {
 }
 
 /// Legenda sopra il grafico, allineata a destra; restituisce l'ingombro verticale.
-fn legend_row(ui: &mut egui::Ui, palette: &Palette) -> f32 {
+fn legend_row(ui: &mut egui::Ui, palette: &Palette, extras: &[ExtraSeries]) -> f32 {
     const ROW_H: f32 = 16.0;
     // `with_layout` prenderebbe tutta l'area disponibile, lasciando zero al Plot.
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), ROW_H),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            legend_item(ui, palette, palette.bad, true, "Timeout");
-            legend_item(ui, palette, palette.accent, false, "RTT");
+            legend_item(ui, palette, palette.bad, true, ExtraDash::Solid, "Timeout");
+            legend_item(ui, palette, palette.accent, false, ExtraDash::Solid, "RTT");
+            for extra in extras {
+                legend_item(ui, palette, extra.color, false, extra.dash, extra.label);
+            }
         },
     );
     ROW_H + ui.spacing().item_spacing.y
@@ -254,6 +302,7 @@ fn legend_item(
     palette: &Palette,
     color: egui::Color32,
     cross: bool,
+    dash: ExtraDash,
     text: &str,
 ) {
     ui.label(egui::RichText::new(text).size(11.0).color(palette.muted));
@@ -267,10 +316,20 @@ fn legend_item(
             .line_segment([r.right_top(), r.left_bottom()], stroke);
     } else {
         let y = rect.center().y;
-        ui.painter().line_segment(
-            [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
-            stroke,
-        );
+        let path = [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)];
+        match dash {
+            ExtraDash::Solid => {
+                ui.painter().line_segment(path, stroke);
+            }
+            ExtraDash::Dashed => {
+                let shapes = egui::Shape::dashed_line(&path, stroke, 4.0, 2.0);
+                ui.painter().extend(shapes);
+            }
+            ExtraDash::Dotted => {
+                let shapes = egui::Shape::dotted_line(&path, color, 3.0, 1.0);
+                ui.painter().extend(shapes);
+            }
+        }
     }
 }
 
@@ -278,7 +337,7 @@ fn legend_item(
 fn y_label_step(level: u8, plot_h: f32) -> f64 {
     let zoom = clamp_zoom_level(i32::from(level));
     let (max, step) = y_axis_scale(zoom);
-    if zoom == 2 {
+    if zoom == 3 {
         // A 100 ms le etichette restano ogni 10 ms, senza diradamento.
         return 10.0;
     }
@@ -324,11 +383,26 @@ pub fn draw(
     height: f32,
     cache: &mut DetailCache,
 ) {
+    draw_with_extras(ui, hop, view, mode, palette, height, cache, &[]);
+}
+
+/// Come [`draw`], con in più le linee delle sonde extra.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_with_extras(
+    ui: &mut egui::Ui,
+    hop: &HopData,
+    view: (f64, f64),
+    mode: LineMode,
+    palette: &Palette,
+    height: f32,
+    cache: &mut DetailCache,
+    extras: &[ExtraSeries],
+) {
     cache.update(hop, view, mode);
     let zoom = clamp_zoom_level(i32::from(cache.zoom_level));
     let (y_max, y_step) = y_axis_scale(zoom);
 
-    let legend_h = legend_row(ui, palette);
+    let legend_h = legend_row(ui, palette, extras);
     // Riga della scala della griglia, sotto il grafico.
     const FOOTER_H: f32 = 18.0;
     // `ui.rs` passa già l'altezza al netto dell'intestazione: recupera spazio per le etichette.
@@ -336,7 +410,12 @@ pub fn draw(
     let label_step = y_label_step(zoom, plot_h);
     let label_font = egui::FontId::proportional(14.0);
     let x_axis = AxisHints::new(Axis::X)
-        .label(egui::RichText::new(X_AXIS_LABEL).monospace().size(15.0).strong())
+        .label(
+            egui::RichText::new(X_AXIS_LABEL)
+                .monospace()
+                .size(15.0)
+                .strong(),
+        )
         .tick_label_font(label_font.clone())
         .tick_label_color(palette.text);
     let y_axis = AxisHints::new(Axis::Y)
@@ -376,6 +455,16 @@ pub fn draw(
         if !cache.rtt.is_empty() {
             plot_ui.line(Line::new("RTT", cache.rtt.as_slice()).color(palette.accent));
         }
+        for extra in extras {
+            let pts = extra_points(extra.samples, view);
+            if !pts.is_empty() {
+                plot_ui.line(
+                    Line::new(extra.label, pts)
+                        .color(extra.color)
+                        .style(plot_style(extra.dash)),
+                );
+            }
+        }
         if !cache.lost.is_empty() {
             plot_ui.points(
                 Points::new("Timeout", cache.lost.as_slice())
@@ -403,7 +492,12 @@ pub fn draw(
         |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.spacing_mut().button_padding = egui::vec2(4.0, 1.0);
-            for (label, level) in [("400 ms", 0u8), ("200 ms", 1), ("100 ms", 2)] {
+            for (label, level) in [
+                ("1000 ms", 0u8),
+                ("400 ms", 1),
+                ("200 ms", 2),
+                ("100 ms", 3),
+            ] {
                 let active = cache.zoom_level() == level;
                 if ui
                     .selectable_label(active, egui::RichText::new(label).size(11.0))
@@ -480,6 +574,19 @@ mod tests {
     }
 
     #[test]
+    fn dash_style_maps_to_plot_style() {
+        assert_eq!(plot_style(ExtraDash::Solid), egui_plot::LineStyle::Solid);
+        assert!(matches!(
+            plot_style(ExtraDash::Dashed),
+            egui_plot::LineStyle::Dashed { .. }
+        ));
+        assert!(matches!(
+            plot_style(ExtraDash::Dotted),
+            egui_plot::LineStyle::Dotted { .. }
+        ));
+    }
+
+    #[test]
     fn timeout_marker_is_a_cross() {
         assert_eq!(timeout_marker(), MarkerShape::Cross);
     }
@@ -499,13 +606,16 @@ mod tests {
 
     #[test]
     fn y_labels_at_max_zoom_use_decimal_steps() {
-        // A 100 ms (livello 2) le etichette sono ogni 10 ms e non si diradano.
+        // A 100 ms (livello 3) le etichette sono ogni 10 ms e non si diradano.
         for h in [60.0, 120.0, 200.0, 300.0, 600.0, 1200.0] {
-            assert_eq!(y_label_step(2, h), 10.0);
+            assert_eq!(y_label_step(3, h), 10.0);
         }
-        let marks = y_grid_marks(2, y_label_step(2, 200.0));
+        let marks = y_grid_marks(3, y_label_step(3, 200.0));
         let values: Vec<f64> = marks.iter().map(|m| m.value).collect();
-        assert_eq!(values, [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0]);
+        assert_eq!(
+            values,
+            [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0]
+        );
         assert!(marks.iter().all(|m| (m.step_size - 10.0).abs() < 1e-9));
     }
 
@@ -514,7 +624,10 @@ mod tests {
         assert_eq!(nice_step(300.0), 100.0);
         assert_eq!(nice_step(600.0), 100.0);
         assert_eq!(nice_step(60.0), 10.0);
-        assert_eq!(x_grid_label(0.0, 300.0, nice_step(300.0)), "1 quadratino = 100 s");
+        assert_eq!(
+            x_grid_label(0.0, 300.0, nice_step(300.0)),
+            "1 quadratino = 100 s"
+        );
     }
 
     #[test]
@@ -537,48 +650,69 @@ mod tests {
         assert_eq!(y_grid_divisions(0), 10);
         assert_eq!(y_grid_divisions(1), 10);
         assert_eq!(y_grid_divisions(2), 10);
-        for level in 0..=2u8 {
+        assert_eq!(y_grid_divisions(3), 10);
+        for level in 0..=3u8 {
             let marks = y_grid_marks(level, y_axis_scale(level).1);
             assert_eq!(marks.len(), y_grid_divisions(level) + 1);
         }
     }
 
     #[test]
-    fn default_zoom_level_is_200_ms() {
+    fn default_zoom_level_is_100_ms() {
         let cache = DetailCache::new();
-        assert_eq!(cache.zoom_level(), 1);
-        assert_eq!(y_axis_scale(cache.zoom_level()), (200.0, 20.0));
+        assert_eq!(cache.zoom_level(), 3);
+        assert_eq!(y_axis_scale(cache.zoom_level()), (100.0, 10.0));
     }
 
     #[test]
     fn zoom_levels_map_to_max_and_grid_step() {
-        assert_eq!(y_axis_scale(0), (400.0, 40.0));
-        assert_eq!(y_axis_scale(1), (200.0, 20.0));
-        assert_eq!(y_axis_scale(2), (100.0, 10.0));
+        assert_eq!(y_axis_scale(0), (1000.0, 100.0));
+        assert_eq!(y_axis_scale(1), (400.0, 40.0));
+        assert_eq!(y_axis_scale(2), (200.0, 20.0));
+        assert_eq!(y_axis_scale(3), (100.0, 10.0));
     }
 
     #[test]
-    fn set_zoom_clamps_to_0_2() {
+    fn set_zoom_clamps_to_0_3() {
         let mut cache = DetailCache::new();
         cache.set_zoom(1);
         assert_eq!(cache.zoom_level(), 1);
         cache.set_zoom(9);
-        assert_eq!(cache.zoom_level(), 2);
+        assert_eq!(cache.zoom_level(), 3);
         cache.set_zoom(0);
         assert_eq!(cache.zoom_level(), 0);
     }
 
     #[test]
-    fn zoom_level_is_clamped_to_0_2() {
+    fn zoom_level_is_clamped_to_0_3() {
         assert_eq!(clamp_zoom_level(-1), 0);
-        assert_eq!(clamp_zoom_level(3), 2);
-        assert_eq!(clamp_zoom_level(2), 2);
+        assert_eq!(clamp_zoom_level(4), 3);
+        assert_eq!(clamp_zoom_level(3), 3);
     }
 
     #[test]
     fn x_left_limit_is_never_negative() {
         assert_eq!(x_left_limit(-100.0), 0.0);
         assert_eq!(x_left_limit(5.0), 5.0);
+    }
+
+    #[test]
+    fn anchor_view_ends_at_latest_inside_view() {
+        assert_eq!(anchor_view(Some(21.2), (-578.8, 24.0)), (-578.8, 21.2));
+        assert_eq!(anchor_view(Some(24.5), (-578.8, 24.0)), (-578.8, 24.0));
+        assert_eq!(anchor_view(Some(-5.0), (0.0, 24.0)), (0.0, 24.0));
+        assert_eq!(anchor_view(None, (-578.8, 24.0)), (-578.8, 24.0));
+    }
+
+    #[test]
+    fn extra_points_filters_view_drops_none_and_converts_to_ms() {
+        let mut samples = VecDeque::new();
+        samples.push_back(Sample { t: 0.5, rtt: Some(0.010) });
+        samples.push_back(Sample { t: 1.0, rtt: None });
+        samples.push_back(Sample { t: 2.0, rtt: Some(0.050) });
+        samples.push_back(Sample { t: 5.0, rtt: Some(0.020) });
+        let pts = extra_points(&samples, (1.0, 4.0));
+        assert_eq!(pts, vec![[2.0, 50.0]]);
     }
 
     #[test]

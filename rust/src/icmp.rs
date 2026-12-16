@@ -54,7 +54,10 @@ mod tests {
 
     #[test]
     fn checksum_matches_original_vector() {
-        assert_eq!(checksum(b"This Is A Test Of The ICMP Checksum Routine"), 0x38D1);
+        assert_eq!(
+            checksum(b"This Is A Test Of The ICMP Checksum Routine"),
+            0x38D1
+        );
     }
 
     #[test]

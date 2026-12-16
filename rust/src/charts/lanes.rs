@@ -129,8 +129,11 @@ impl Lanes {
                 egui::pos2(rect.left(), top),
                 egui::vec2(rect.width(), ROW_H),
             );
-            let response =
-                ui.interact(row_rect, ui.scope_id().with(("lane", row)), egui::Sense::click());
+            let response = ui.interact(
+                row_rect,
+                ui.scope_id().with(("lane", row)),
+                egui::Sense::click(),
+            );
 
             if let Some(label) = labels.get(row) {
                 painter.text(
@@ -225,12 +228,7 @@ impl Lanes {
 }
 
 /// Colore della cella; `None` quando la croce del timeout vince sul colore.
-fn cell_color(
-    bucket: &Bucket,
-    warn: f64,
-    bad: f64,
-    palette: &Palette,
-) -> Option<egui::Color32> {
+fn cell_color(bucket: &Bucket, warn: f64, bad: f64, palette: &Palette) -> Option<egui::Color32> {
     if bucket.lost || bucket.max_ms < 0.0 {
         None
     } else {
@@ -273,12 +271,7 @@ pub fn clock_utc(epoch_secs: u64) -> String {
     )
 }
 
-fn cell_text(
-    labels: &[String],
-    row: usize,
-    bucket: &Bucket,
-    started_epoch: Option<u64>,
-) -> String {
+fn cell_text(labels: &[String], row: usize, bucket: &Bucket, started_epoch: Option<u64>) -> String {
     let name = labels.get(row).map_or("hop", String::as_str);
     let values = if bucket.min_ms >= 0.0 {
         format!(
@@ -425,9 +418,6 @@ mod tests {
             ..lost
         };
         assert_eq!(cell_color(&lost, 30.0, 100.0, &palette), None);
-        assert_eq!(
-            cell_color(&valid, 30.0, 100.0, &palette),
-            Some(palette.ok)
-        );
+        assert_eq!(cell_color(&valid, 30.0, 100.0, &palette), Some(palette.ok));
     }
 }

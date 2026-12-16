@@ -140,10 +140,7 @@ impl Pong {
     /// Crea una pallina per ogni campione reale nuovo di ogni hop, in ordine.
     pub fn update(&mut self, hops: &[HopData]) {
         let same = hops.len() == self.states.len()
-            && hops
-                .iter()
-                .zip(&self.states)
-                .all(|(h, s)| h.ttl == s.ttl);
+            && hops.iter().zip(&self.states).all(|(h, s)| h.ttl == s.ttl);
         if !same {
             self.states = hops.iter().map(|h| HopState::new(h.ttl)).collect();
             self.balls.clear();
@@ -153,10 +150,7 @@ impl Pong {
         }
         let now = Instant::now();
         let Self {
-            states,
-            balls,
-            log,
-            ..
+            states, balls, log, ..
         } = self;
         for (idx, hop) in hops.iter().enumerate() {
             let st = &mut states[idx];
@@ -206,17 +200,14 @@ impl Pong {
     pub fn active(&self) -> bool {
         let now = Instant::now();
         let in_flight = self.balls.iter().any(|b| !b.finished(now));
-        let log_moving = self.log.iter().any(|l| l.born.elapsed().as_secs_f64() < LOG_TTL_SECS);
+        let log_moving = self
+            .log
+            .iter()
+            .any(|l| l.born.elapsed().as_secs_f64() < LOG_TTL_SECS);
         in_flight || log_moving
     }
 
-    pub fn draw(
-        &self,
-        ui: &mut egui::Ui,
-        palette: &Palette,
-        th: &Thresholds,
-        labels: &[String],
-    ) {
+    pub fn draw(&self, ui: &mut egui::Ui, palette: &Palette, th: &Thresholds, labels: &[String]) {
         use egui::{Align2, Color32, FontId, Pos2, Stroke};
 
         let avail = ui.available_size();
@@ -231,10 +222,9 @@ impl Pong {
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let painter = ui.painter_at(rect);
         // Tema chiaro: bagliori più marcati per restare visibili sul fondo giallo.
-        let light = palette.chart_bg.r() as u32
-            + palette.chart_bg.g() as u32
-            + palette.chart_bg.b() as u32
-            > 383;
+        let light =
+            palette.chart_bg.r() as u32 + palette.chart_bg.g() as u32 + palette.chart_bg.b() as u32
+                > 383;
         let glow_boost: f32 = if light { 1.9 } else { 1.0 };
 
         // Fondo: gradiente verticale sottile dal chart_bg verso l'elevated del tema.
@@ -316,10 +306,8 @@ impl Pong {
         // scorre verso sinistra con dissolvenza e non tocca palette o etichette.
         let log_h = log_band_height(rect.height());
         let log_y = rect.top() + ((log_h - 13.0) * 0.5).max(0.0);
-        let log_clip = egui::Rect::from_min_max(
-            rect.min,
-            Pos2::new(rect.right(), rect.top() + log_h),
-        );
+        let log_clip =
+            egui::Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + log_h));
         let log_painter = ui.painter_at(log_clip);
         // Impaginazione dalla più recente alla più vecchia: ogni riga è confinata a
         // sinistra della successiva, così le righe di hop diversi non si sovrappongono.
@@ -448,10 +436,8 @@ impl Pong {
 
         // Onde d'urto: anelli al punto di contatto che si allargano e sfumano (clip all'area
         // di gioco, così non entrano nella fascia log né toccano le etichette in alto).
-        let wave_clip = egui::Rect::from_min_max(
-            Pos2::new(rect.left(), top),
-            Pos2::new(rect.right(), bottom),
-        );
+        let wave_clip =
+            egui::Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(rect.right(), bottom));
         let wave_painter = ui.painter_at(wave_clip);
         for (i, list) in self.waves.borrow().iter().enumerate() {
             let center = Pos2::new(right_x + pad_w * 0.5, y_of_hop(i.min(hops - 1)));
@@ -589,11 +575,7 @@ impl Pong {
                     color.gamma_multiply((a * glow_boost).min(0.55) * ghost),
                 );
             }
-            painter.circle_filled(
-                center,
-                2.8 * scale,
-                color.gamma_multiply(0.90 * ghost),
-            );
+            painter.circle_filled(center, 2.8 * scale, color.gamma_multiply(0.90 * ghost));
             painter.circle_filled(
                 center,
                 1.3 * scale,
@@ -646,12 +628,7 @@ pub fn ball_cap(hop_count: usize) -> usize {
 }
 
 /// Colore di pallina e scia: stessa scala della legenda; nullo/negativo/non finito → perso.
-pub fn ball_color(
-    rtt_ms: Option<f64>,
-    warn: f64,
-    bad: f64,
-    palette: &Palette,
-) -> egui::Color32 {
+pub fn ball_color(rtt_ms: Option<f64>, warn: f64, bad: f64, palette: &Palette) -> egui::Color32 {
     match rtt_ms {
         Some(ms) if ms.is_finite() && ms >= 0.0 => rtt_color(ms, warn, bad, palette),
         _ => palette.lost,
@@ -659,12 +636,7 @@ pub fn ball_color(
 }
 
 /// Colore della scia: identico a quello della pallina.
-pub fn trail_color(
-    rtt_ms: Option<f64>,
-    warn: f64,
-    bad: f64,
-    palette: &Palette,
-) -> egui::Color32 {
+pub fn trail_color(rtt_ms: Option<f64>, warn: f64, bad: f64, palette: &Palette) -> egui::Color32 {
     ball_color(rtt_ms, warn, bad, palette)
 }
 
@@ -857,7 +829,10 @@ mod tests {
     fn ball_position_maps_elapsed_to_round_trip() {
         for (frac, expected) in [(0.0, 0.0), (0.25, 0.5), (0.5, 1.0), (0.75, 0.5), (1.0, 0.0)] {
             let pos = ball_position(frac, false);
-            assert!((pos - expected).abs() < 1e-6, "{frac} -> {pos} != {expected}");
+            assert!(
+                (pos - expected).abs() < 1e-6,
+                "{frac} -> {pos} != {expected}"
+            );
             assert!((0.0..=1.0).contains(&pos));
         }
         assert!((0.0..=1.0).contains(&ball_position(-1.0, false)));
@@ -983,7 +958,10 @@ mod tests {
         assert_eq!(pong.balls[0].hop, 0);
         assert!((pong.balls[0].rtt_ms - 300.0).abs() < 1e-6, "clamp minimo");
         assert!(!pong.balls[0].lost);
-        assert!((pong.balls[1].rtt_ms - 5000.0).abs() < 1e-6, "clamp massimo");
+        assert!(
+            (pong.balls[1].rtt_ms - 5000.0).abs() < 1e-6,
+            "clamp massimo"
+        );
         assert!(!pong.balls[1].lost);
         assert!(pong.balls[2].lost, "timeout reale → pallina persa");
 
@@ -1032,8 +1010,14 @@ mod tests {
             prev_r = r;
             prev_a = a;
         }
-        assert!(prev_a > 0.0 && prev_a < 0.05, "residuo a fine vita: {prev_a}");
-        assert!(shockwave(SHOCKWAVE_SECS, SHOCKWAVE_SECS).is_none(), "a 2 s opacità 0");
+        assert!(
+            prev_a > 0.0 && prev_a < 0.05,
+            "residuo a fine vita: {prev_a}"
+        );
+        assert!(
+            shockwave(SHOCKWAVE_SECS, SHOCKWAVE_SECS).is_none(),
+            "a 2 s opacità 0"
+        );
     }
 
     #[test]
@@ -1045,7 +1029,11 @@ mod tests {
             push_wave(&mut list, (now + Duration::from_millis(i), c));
         }
         assert_eq!(list.len(), MAX_WAVES);
-        assert_eq!(list[0].0, now + Duration::from_millis(4), "scartate le più vecchie");
+        assert_eq!(
+            list[0].0,
+            now + Duration::from_millis(4),
+            "scartate le più vecchie"
+        );
     }
 
     #[test]
@@ -1075,7 +1063,10 @@ mod tests {
             );
         });
         out.textures_delta.clear();
-        assert!(pong.hits.borrow()[0].is_none(), "nessun colpo prima della paletta");
+        assert!(
+            pong.hits.borrow()[0].is_none(),
+            "nessun colpo prima della paletta"
+        );
         // Dopo il contatto la paletta ricorda istante e colore della pallina.
         pong.balls[0].start = Instant::now() - Duration::from_millis(300);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -1139,7 +1130,11 @@ mod tests {
         let cap = ball_cap(1);
         assert_eq!(pong.balls.len(), cap);
         pong.update(&one(&hop));
-        assert_eq!(pong.balls.len(), cap, "l'update successiva non rigenera palline");
+        assert_eq!(
+            pong.balls.len(),
+            cap,
+            "l'update successiva non rigenera palline"
+        );
     }
 
     #[test]

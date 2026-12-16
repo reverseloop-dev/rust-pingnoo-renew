@@ -26,6 +26,10 @@ pub struct Settings {
     pub mask_regexes: Vec<String>,
     /// Scala globale dell'interfaccia.
     pub ui_scale: f32,
+    /// URL della sonda HTTP/HTTPS; vuoto = spenta.
+    pub http_probe_url: String,
+    /// Sonda DNS (query A del host di sessione).
+    pub dns_probe: bool,
 }
 
 impl Default for Settings {
@@ -44,6 +48,8 @@ impl Default for Settings {
             hide_public_ip: true,
             mask_regexes: Vec::new(),
             ui_scale: 1.25,
+            http_probe_url: String::new(),
+            dns_probe: true,
         }
     }
 }
@@ -87,8 +93,12 @@ pub fn load() -> Settings {
 }
 
 pub fn save(s: &Settings) -> io::Result<()> {
-    let path = config_path()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "nessuna cartella di configurazione"))?;
+    let path = config_path().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "nessuna cartella di configurazione",
+        )
+    })?;
     save_to(&path, s)
 }
 
@@ -192,6 +202,8 @@ mod tests {
             hide_public_ip: false,
             mask_regexes: vec!["10\\..*".into(), "x".into()],
             ui_scale: 1.4,
+            http_probe_url: "https://esempio.it/".into(),
+            dns_probe: true,
         };
         save_to(&path, &custom).expect("save");
         assert_eq!(load_from(&path), custom);
@@ -204,9 +216,23 @@ mod tests {
 
         let path = tmp("scale").join("settings.json");
         let _ = std::fs::remove_dir_all(tmp("scale"));
-        save_to(&path, &Settings { ui_scale: 9.0, ..Settings::default() }).expect("save");
+        save_to(
+            &path,
+            &Settings {
+                ui_scale: 9.0,
+                ..Settings::default()
+            },
+        )
+        .expect("save");
         assert_eq!(load_from(&path).ui_scale, 2.0);
-        save_to(&path, &Settings { ui_scale: 0.1, ..Settings::default() }).expect("save");
+        save_to(
+            &path,
+            &Settings {
+                ui_scale: 0.1,
+                ..Settings::default()
+            },
+        )
+        .expect("save");
         assert_eq!(load_from(&path).ui_scale, 1.0);
         let _ = std::fs::remove_dir_all(tmp("scale"));
     }

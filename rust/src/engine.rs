@@ -20,7 +20,10 @@ const MAX_WAIT: Duration = Duration::from_millis(50);
 /// What the UI/CLI asks the worker to do.
 #[derive(Clone, Debug)]
 pub enum Command {
-    AddTarget { addr: Ipv4Addr, ttl: u16 },
+    AddTarget {
+        addr: Ipv4Addr,
+        ttl: u16,
+    },
     Start,
     Stop,
     Discover {
@@ -96,9 +99,7 @@ pub fn resolve(host: &str) -> io::Result<Ipv4Addr> {
             SocketAddr::V4(v4) => Some(*v4.ip()),
             SocketAddr::V6(_) => None,
         })
-        .ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, format!("no IPv4 address: {host}"))
-        })
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no IPv4 address: {host}")))
 }
 
 /// One probe waiting for its reply (or its timeout).

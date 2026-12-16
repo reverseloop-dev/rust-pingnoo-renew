@@ -131,7 +131,7 @@ const WIDGET_RADIUS: u8 = 5;
 const WINDOW_RADIUS: u8 = 9;
 
 fn visuals_for(p: &Palette) -> egui::Visuals {
-    use egui::{CornerRadius, Stroke, style::WidgetVisuals};
+    use egui::{style::WidgetVisuals, CornerRadius, Stroke};
 
     let light = p.base.r() as u32 + p.base.g() as u32 + p.base.b() as u32 > 383;
     let mut v = if light {

@@ -5,7 +5,7 @@ use std::fmt::Write;
 use std::io;
 use std::net::Ipv4Addr;
 use std::path::Path;
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,7 @@ use crate::dns::DnsResolver;
 use crate::engine::{resolve, Command, Engine, Event};
 use crate::model::{parse_interval, HopData, PingResult, ResultCode, Sample, MAX_SAMPLES};
 use crate::probe::SocketProbe;
+use crate::probes::{dns_probe, dns_resolver, http_probe, mtu_probe, spawn_extra, ExtraSample, ProbeKind, ProbeSeries};
 
 /// Width of the plotted history, in seconds.
 pub const WINDOW_S: f64 = 600.0;
@@ -72,6 +73,15 @@ pub struct Session {
     dns: Option<DnsResolver>,
     /// Indirizzi per cui il reverse DNS è già stato chiesto: una volta per indirizzo.
     dns_requested: HashSet<Ipv4Addr>,
+    pub extras: Vec<ProbeSeries>,
+    pub http_url: String,
+    pub dns_probe: bool,
+    extra_rx: Option<Receiver<ExtraSample>>,
+    extra_stops: Vec<Sender<()>>,
+    /// PMTU stimata verso la destinazione.
+    pub path_mtu: Option<u16>,
+    mtu_rx: Option<Receiver<Option<u16>>>,
+    mtu_stop: Option<Sender<()>>,
 }
 
 impl Session {
@@ -98,11 +108,28 @@ impl Session {
             resolve_rx: None,
             dns: None,
             dns_requested: HashSet::new(),
+            extras: Vec::new(),
+            http_url: String::new(),
+            dns_probe: false,
+            extra_rx: None,
+            extra_stops: Vec::new(),
+            path_mtu: None,
+            mtu_rx: None,
+            mtu_stop: None,
         }
     }
 
     pub fn set_alert_threshold(&mut self, pct: f64) {
         self.alert_loss_pct = pct;
+    }
+
+    /// Aggiorna le sonde e le riavvia se sono già attive.
+    pub fn set_probe_config(&mut self, http_url: String, dns_probe: bool) {
+        self.http_url = http_url;
+        self.dns_probe = dns_probe;
+        if self.running && self.discovery.is_none() {
+            self.start_extras();
+        }
     }
 
     /// Parse, socket, engine, resolve: un errore finisce in `status` e non avvia nulla.
@@ -112,6 +139,9 @@ impl Session {
             self.running = false;
             return;
         }
+        self.stop_extras();
+        self.stop_mtu();
+        self.path_mtu = None;
         let interval = match parse_interval(&self.interval) {
             Ok(interval) => interval,
             Err(e) => {
@@ -150,6 +180,8 @@ impl Session {
         self.resolve_rx = None;
         // The worker drops the discovery without `DiscoveryDone`: clear it here.
         self.discovery = None;
+        self.stop_extras();
+        self.stop_mtu();
         self.running = false;
         self.status = "fermo".to_string();
     }
@@ -264,6 +296,8 @@ impl Session {
 
         changed |= self.poll_resolve();
         changed |= self.poll_dns();
+        changed |= self.poll_extras();
+        changed |= self.poll_mtu();
 
         let alert = self.target_alert();
         if alert != self.alert {
@@ -293,7 +327,126 @@ impl Session {
         true
     }
 
+    fn poll_extras(&mut self) -> bool {
+        let Some(rx) = &self.extra_rx else {
+            return false;
+        };
+        let mut samples = Vec::new();
+        while let Ok(sample) = rx.try_recv() {
+            samples.push(sample);
+        }
+        let mut changed = false;
+        for sample in samples {
+            if let Some(series) = self.extras.iter_mut().find(|e| e.kind == sample.kind) {
+                series.data.record(sample.t, sample.rtt);
+                changed = true;
+            }
+        }
+        if changed {
+            self.version += 1;
+        }
+        changed
+    }
+
+    fn poll_mtu(&mut self) -> bool {
+        let Some(rx) = &self.mtu_rx else {
+            return false;
+        };
+        let mut changed = false;
+        while let Ok(sample) = rx.try_recv() {
+            // un timeout transitorio non cancella l'ultima MTU misurata; si azzera a start/discover
+            if let Some(mtu) = sample {
+                self.path_mtu = Some(mtu);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn stop_mtu(&mut self) {
+        if let Some(tx) = self.mtu_stop.take() {
+            let _ = tx.send(());
+        }
+        self.mtu_rx = None;
+    }
+
+    fn start_mtu(&mut self, target: Ipv4Addr) {
+        self.stop_mtu();
+        let (tx, rx) = channel();
+        let (stop_tx, stop_rx) = channel();
+        self.mtu_rx = Some(rx);
+        self.mtu_stop = Some(stop_tx);
+        std::thread::spawn(move || loop {
+            let v = mtu_probe(target, Duration::from_secs(3));
+            if tx.send(v).is_err() {
+                break;
+            }
+            match stop_rx.recv_timeout(Duration::from_secs(60)) {
+                Err(RecvTimeoutError::Timeout) => {}
+                _ => break,
+            }
+        });
+    }
+
+    fn stop_extras(&mut self) {
+        for tx in self.extra_stops.drain(..) {
+            let _ = tx.send(());
+        }
+        self.extra_rx = None;
+    }
+
+    fn start_extras(&mut self) {
+        self.stop_extras();
+        self.extras.clear();
+        let interval = parse_interval(&self.interval).unwrap_or(Duration::from_secs(1));
+        let started = self.start.unwrap_or_else(Instant::now);
+        let (tx, rx) = channel();
+        self.extra_rx = Some(rx);
+        if !self.http_url.trim().is_empty() {
+            let url = self.http_url.trim().to_string();
+            self.extras.push(ProbeSeries {
+                kind: ProbeKind::Http,
+                target: url.clone(),
+                data: HopData::new(0, None),
+            });
+            let (stop_tx, stop_rx) = channel();
+            self.extra_stops.push(stop_tx);
+            spawn_extra(
+                move || http_probe(&url, Duration::from_secs(5)),
+                ProbeKind::Http,
+                interval,
+                started,
+                tx.clone(),
+                stop_rx,
+            );
+        }
+        if self.dns_probe && self.host.parse::<Ipv4Addr>().is_err() {
+            if let Some(server) = dns_resolver() {
+                let name = self.host.trim().to_string();
+                self.extras.push(ProbeSeries {
+                    kind: ProbeKind::Dns,
+                    target: self.host.clone(),
+                    data: HopData::new(0, None),
+                });
+                let (stop_tx, stop_rx) = channel();
+                self.extra_stops.push(stop_tx);
+                spawn_extra(
+                    move || dns_probe(server, &name, Duration::from_secs(2)),
+                    ProbeKind::Dns,
+                    interval,
+                    started,
+                    tx.clone(),
+                    stop_rx,
+                );
+            }
+        }
+    }
+
     fn discover(&mut self, addr: Ipv4Addr) {
+        self.stop_extras();
+        self.stop_mtu();
+        self.path_mtu = None;
+        self.extras.clear();
         self.hops.clear();
         self.start = Some(Instant::now());
         // The samples restart from 0: the session's epoch restarts with them.
@@ -372,6 +525,10 @@ impl Session {
                     return;
                 }
                 self.send(Command::Start);
+                self.start_extras();
+                if let Some(addr) = self.hops.iter().rev().find_map(|h| h.addr) {
+                    self.start_mtu(addr);
+                }
                 self.status = format!("in corso ({})", self.host);
             }
             Event::Error(e) => self.status = format!("errore: {e}"),
@@ -400,6 +557,22 @@ impl Session {
                     samples: hop.samples.iter().map(|s| (s.t, s.rtt)).collect(),
                 })
                 .collect(),
+            probes: self
+                .extras
+                .iter()
+                .map(|series| SavedProbe {
+                    kind: series.kind.key().to_string(),
+                    target: series.target.clone(),
+                    replies: series.data.replies,
+                    timeouts: series.data.timeouts,
+                    min: series.data.min,
+                    max: series.data.max,
+                    avg: series.data.avg,
+                    last: series.data.last,
+                    jitter: series.data.jitter,
+                    samples: series.data.samples.iter().map(|s| (s.t, s.rtt)).collect(),
+                })
+                .collect(),
         }
     }
 
@@ -414,7 +587,8 @@ impl Session {
             .hops
             .iter()
             .map(|hop| {
-                let mut data = HopData::new(hop.ttl, hop.addr.as_deref().and_then(|a| a.parse().ok()));
+                let mut data =
+                    HopData::new(hop.ttl, hop.addr.as_deref().and_then(|a| a.parse().ok()));
                 data.hostname = hop.hostname.clone();
                 data.replies = hop.replies;
                 data.timeouts = hop.timeouts;
@@ -435,6 +609,35 @@ impl Session {
                 data
             })
             .collect();
+        session.extras = saved
+            .probes
+            .iter()
+            .filter_map(|probe| {
+                let kind = ProbeKind::parse(&probe.kind)?;
+                let mut data = HopData::new(0, None);
+                data.replies = probe.replies;
+                data.timeouts = probe.timeouts;
+                data.min = probe.min;
+                data.max = probe.max;
+                data.avg = probe.avg;
+                data.last = probe.last;
+                data.jitter = probe.jitter;
+                // The file is untrusted: drop non-finite instants and keep the ring buffer bound.
+                data.samples = probe
+                    .samples
+                    .iter()
+                    .filter(|(t, _)| t.is_finite())
+                    .map(|&(t, rtt)| Sample { t, rtt })
+                    .collect::<VecDeque<Sample>>();
+                let excess = data.samples.len().saturating_sub(MAX_SAMPLES);
+                data.samples.drain(..excess);
+                Some(ProbeSeries {
+                    kind,
+                    target: probe.target.clone(),
+                    data,
+                })
+            })
+            .collect();
         session.alert = session.target_alert();
         session
     }
@@ -447,6 +650,23 @@ pub struct SavedSession {
     pub interval: String,
     pub started_epoch: u64,
     pub hops: Vec<SavedHop>,
+    #[serde(default)]
+    pub probes: Vec<SavedProbe>,
+}
+
+/// Una sonda extra come viene scritta su disco.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedProbe {
+    pub kind: String,
+    pub target: String,
+    pub replies: u64,
+    pub timeouts: u64,
+    pub min: f64,
+    pub max: f64,
+    pub avg: f64,
+    pub last: f64,
+    pub jitter: f64,
+    pub samples: Vec<(f64, Option<f64>)>,
 }
 
 /// Un hop come viene scritto su disco.
@@ -588,7 +808,8 @@ mod tests {
         assert!(s.resolve_rx.is_none());
         assert!(!s.running);
 
-        s.hops.push(HopData::new(1, Some(Ipv4Addr::new(192, 168, 0, 1))));
+        s.hops
+            .push(HopData::new(1, Some(Ipv4Addr::new(192, 168, 0, 1))));
         s.on_event(Event::DiscoveryDone);
         assert_eq!(s.status, "fermo");
     }
@@ -640,7 +861,8 @@ mod tests {
     #[test]
     fn alert_fires_above_threshold() {
         let mut s = Session::new(1);
-        s.hops.push(HopData::new(1, Some(Ipv4Addr::new(192, 168, 1, 1))));
+        s.hops
+            .push(HopData::new(1, Some(Ipv4Addr::new(192, 168, 1, 1))));
         let mut target = HopData::new(2, Some(Ipv4Addr::new(8, 8, 8, 8)));
         for i in 0..10 {
             let rtt = (i != 0).then_some(0.010);
@@ -669,7 +891,8 @@ mod tests {
         router.record(0.0, Some(0.010));
         router.record(1.0, None);
         s.hops.push(router);
-        s.hops.push(HopData::new(2, Some(Ipv4Addr::new(8, 8, 8, 8))));
+        s.hops
+            .push(HopData::new(2, Some(Ipv4Addr::new(8, 8, 8, 8))));
 
         let path = PathBuf::from(format!(
             "/tmp/opencode/pingnoo-session-roundtrip-{}.json",
@@ -716,6 +939,7 @@ mod tests {
                 jitter: 0.010,
                 samples: vec![(0.0, Some(0.010)), (10.0, Some(0.020))],
             }],
+            probes: Vec::new(),
         };
         let mut loaded = Session::from_saved(3, saved);
         assert!(loaded.readonly);
@@ -749,6 +973,7 @@ mod tests {
             interval: "1s".to_string(),
             started_epoch: 0,
             hops: Vec::new(),
+            probes: Vec::new(),
         }
     }
 
@@ -771,6 +996,7 @@ mod tests {
                 jitter: 0.010,
                 samples: vec![(0.0, Some(0.010)), (10.0, Some(0.020))],
             }],
+            probes: Vec::new(),
         };
         let mut loaded = Session::from_saved(3, saved);
         loaded.start();
@@ -872,48 +1098,58 @@ mod tests {
     #[test]
     fn hostnames_come_back_after_restart() {
         let mut s = Session::new(1);
-        s.hops.push(HopData::new(1, Some(Ipv4Addr::new(192, 168, 1, 1))));
+        s.hops
+            .push(HopData::new(1, Some(Ipv4Addr::new(192, 168, 1, 1))));
         s.dns = Some(DnsResolver::spawn(|_| Some("router.local".to_string())));
         poll_until(&mut s, |s| s.hops[0].hostname.is_some());
         assert_eq!(s.hops[0].hostname.as_deref(), Some("router.local"));
 
         // Restart: the hop is recreated by discovery without its hostname.
         s.discover(Ipv4Addr::new(8, 8, 8, 8));
-        s.hops.push(HopData::new(1, Some(Ipv4Addr::new(192, 168, 1, 1))));
+        s.hops
+            .push(HopData::new(1, Some(Ipv4Addr::new(192, 168, 1, 1))));
         poll_until(&mut s, |s| s.hops[0].hostname.is_some());
         assert_eq!(s.hops[0].hostname.as_deref(), Some("router.local"));
     }
 
     #[test]
     fn from_saved_caps_samples() {
-        let samples: Vec<(f64, Option<f64>)> = (0..10_000)
-            .map(|i| (f64::from(i), Some(0.001)))
-            .collect();
-        let loaded = Session::from_saved(1, SavedSession {
-            hops: vec![saved_hop(1, Some("192.168.1.1"), samples)],
-            ..empty_saved()
-        });
+        let samples: Vec<(f64, Option<f64>)> =
+            (0..10_000).map(|i| (f64::from(i), Some(0.001))).collect();
+        let loaded = Session::from_saved(
+            1,
+            SavedSession {
+                hops: vec![saved_hop(1, Some("192.168.1.1"), samples)],
+                ..empty_saved()
+            },
+        );
         let hop = &loaded.hops[0];
         assert_eq!(hop.samples.len(), MAX_SAMPLES);
-        assert_eq!(hop.samples.front().unwrap().t, 9999.0 - (MAX_SAMPLES - 1) as f64);
+        assert_eq!(
+            hop.samples.front().unwrap().t,
+            9999.0 - (MAX_SAMPLES - 1) as f64
+        );
         assert_eq!(hop.samples.back().unwrap().t, 9999.0);
     }
 
     #[test]
     fn from_saved_drops_non_finite_times() {
-        let loaded = Session::from_saved(1, SavedSession {
-            hops: vec![saved_hop(
-                1,
-                Some("192.168.1.1"),
-                vec![
-                    (0.0, Some(0.010)),
-                    (f64::NAN, Some(0.011)),
-                    (f64::INFINITY, None),
-                    (2.0, None),
-                ],
-            )],
-            ..empty_saved()
-        });
+        let loaded = Session::from_saved(
+            1,
+            SavedSession {
+                hops: vec![saved_hop(
+                    1,
+                    Some("192.168.1.1"),
+                    vec![
+                        (0.0, Some(0.010)),
+                        (f64::NAN, Some(0.011)),
+                        (f64::INFINITY, None),
+                        (2.0, None),
+                    ],
+                )],
+                ..empty_saved()
+            },
+        );
         let hop = &loaded.hops[0];
         assert_eq!(hop.samples.len(), 2);
         assert!(hop.samples.iter().all(|s| s.t.is_finite()));
@@ -935,5 +1171,131 @@ mod tests {
         assert_eq!(s.visible(), vec![1]);
         s.search = "192.168.1.2".to_string();
         assert_eq!(s.visible(), vec![1]);
+    }
+
+    #[test]
+    fn extras_record_and_survive_save_load() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                use std::io::{Read, Write};
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                let _ = stream.flush();
+            }
+        });
+        let mut s = Session::new(1);
+        s.host = "example.com".to_string();
+        s.interval = "100ms".to_string();
+        s.http_url = format!("http://{addr}/");
+        s.start = Some(Instant::now());
+        s.running = true;
+        s.hops
+            .push(HopData::new(1, Some(Ipv4Addr::new(127, 0, 0, 1))));
+        s.on_event(Event::DiscoveryDone);
+        assert_eq!(s.extras.len(), 1);
+        assert_eq!(s.extras[0].kind, ProbeKind::Http);
+        poll_until(&mut s, |s| !s.extras[0].data.samples.is_empty());
+        assert_eq!(s.extras[0].data.replies, 1);
+        s.stop();
+
+        let path = PathBuf::from(format!(
+            "/tmp/opencode/pingnoo-extras-roundtrip-{}.json",
+            std::process::id()
+        ));
+        write_saved(&s.to_saved(), &path).expect("write");
+        let loaded = Session::from_saved(2, read_saved(&path).expect("read"));
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(loaded.extras.len(), 1);
+        assert_eq!(loaded.extras[0].kind, ProbeKind::Http);
+        assert_eq!(loaded.extras[0].target, format!("http://{addr}/"));
+        assert_eq!(loaded.extras[0].data.replies, 1);
+        assert!(!loaded.extras[0].data.samples.is_empty());
+    }
+
+    #[test]
+    fn stop_clears_extra_threads() {
+        let mut s = Session::new(1);
+        s.http_url = "http://127.0.0.1:1/".to_string();
+        s.start = Some(Instant::now());
+        let (tx, rx) = channel();
+        let (stop_tx, stop_rx) = channel();
+        s.extra_rx = Some(rx);
+        s.extra_stops.push(stop_tx);
+        spawn_extra(
+            || Some(0.001),
+            ProbeKind::Http,
+            Duration::from_secs(60),
+            Instant::now(),
+            tx,
+            stop_rx,
+        );
+        s.extras.push(ProbeSeries {
+            kind: ProbeKind::Http,
+            target: "x".to_string(),
+            data: HopData::new(0, None),
+        });
+        s.poll();
+        s.stop();
+        assert!(s.extra_stops.is_empty());
+        assert!(s.extra_rx.is_none());
+        assert_eq!(s.extras.len(), 1);
+    }
+
+    #[test]
+    fn set_probe_config_updates_fields() {
+        let mut s = Session::new(1);
+        s.set_probe_config("http://127.0.0.1:1/".to_string(), true);
+        assert_eq!(s.http_url, "http://127.0.0.1:1/");
+        assert!(s.dns_probe);
+    }
+
+    #[test]
+    fn set_probe_config_restarts_extras_when_running() {
+        let mut s = Session::new(1);
+        s.host = "example.com".to_string();
+        s.running = true;
+        assert!(s.discovery.is_none());
+        s.set_probe_config("http://127.0.0.1:1/".to_string(), false);
+        assert_eq!(s.extras.len(), 1);
+        assert_eq!(s.extras[0].kind, ProbeKind::Http);
+        assert_eq!(s.extras[0].target, "http://127.0.0.1:1/");
+        s.stop();
+    }
+
+    #[test]
+    fn discover_clears_path_mtu() {
+        let mut s = Session::new(1);
+        s.path_mtu = Some(1400);
+        s.discover(Ipv4Addr::new(127, 0, 0, 1));
+        assert_eq!(s.path_mtu, None);
+
+        s.path_mtu = Some(1400);
+        s.stop();
+        assert_eq!(s.path_mtu, Some(1400));
+    }
+
+    #[test]
+    fn mtu_probe_records_path_mtu_for_localhost() {
+        let mut s = Session::new(1);
+        s.start_mtu(Ipv4Addr::LOCALHOST);
+        poll_until(&mut s, |s| s.path_mtu.is_some());
+        assert_eq!(s.path_mtu, Some(1500));
+        s.stop_mtu();
+    }
+
+    #[test]
+    fn probes_off_produce_no_extras() {
+        let mut s = Session::new(1);
+        s.host = "example.com".to_string();
+        s.running = true;
+        s.hops
+            .push(HopData::new(1, Some(Ipv4Addr::new(127, 0, 0, 1))));
+        s.on_event(Event::DiscoveryDone);
+        assert!(s.extras.is_empty());
+        s.stop();
     }
 }

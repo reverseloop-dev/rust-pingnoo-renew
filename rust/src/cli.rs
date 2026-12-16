@@ -234,10 +234,7 @@ fn ping(
     let target = resolve(host)?;
     let engine = Engine::spawn(probe, interval, reply_timeout(interval));
     let started = engine
-        .send(Command::AddTarget {
-            addr: target,
-            ttl,
-        })
+        .send(Command::AddTarget { addr: target, ttl })
         .and_then(|()| engine.send(Command::Start));
     if started.is_err() {
         eprintln!("motore terminato");
@@ -296,12 +293,30 @@ mod tests {
     fn parses_ping_and_traceroute() {
         let a = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            parse_args(&a(&["--ping", "1.1.1.1", "--ttl", "3", "--count", "2", "--interval-ms", "100"])),
-            Ok(Mode::Ping { host: "1.1.1.1".into(), ttl: 3, count: 2, interval: Duration::from_millis(100) })
+            parse_args(&a(&[
+                "--ping",
+                "1.1.1.1",
+                "--ttl",
+                "3",
+                "--count",
+                "2",
+                "--interval-ms",
+                "100"
+            ])),
+            Ok(Mode::Ping {
+                host: "1.1.1.1".into(),
+                ttl: 3,
+                count: 2,
+                interval: Duration::from_millis(100)
+            })
         );
         assert_eq!(
             parse_args(&a(&["--traceroute", "1.1.1.1"])),
-            Ok(Mode::Traceroute { host: "1.1.1.1".into(), max_hops: 64, timeout: Duration::from_millis(1000) })
+            Ok(Mode::Traceroute {
+                host: "1.1.1.1".into(),
+                max_hops: 64,
+                timeout: Duration::from_millis(1000)
+            })
         );
         assert!(parse_args(&a(&["--ping"])).is_err());
         assert!(parse_args(&a(&["--boh", "1.1.1.1"])).is_err());
@@ -329,7 +344,10 @@ mod tests {
     #[test]
     fn reply_timeout_never_below_one_second() {
         assert!(reply_timeout(Duration::from_millis(5)) >= Duration::from_secs(1));
-        assert_eq!(reply_timeout(Duration::from_secs(30)), Duration::from_secs(30));
+        assert_eq!(
+            reply_timeout(Duration::from_secs(30)),
+            Duration::from_secs(30)
+        );
     }
 
     #[test]

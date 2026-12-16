@@ -44,9 +44,7 @@ pub fn draw(
     let scale = scale_for(hops, th);
     let plot_left = rect.left() + LABEL_W;
     let plot_w = (rect.right() - plot_left).max(1.0);
-    let x = |value_ms: f64| {
-        plot_left + ((value_ms / scale).clamp(0.0, 1.0) as f32) * plot_w
-    };
+    let x = |value_ms: f64| plot_left + ((value_ms / scale).clamp(0.0, 1.0) as f32) * plot_w;
 
     for (row, hop) in hops.iter().enumerate() {
         let top = rect.top() + row as f32 * pitch;
@@ -54,7 +52,11 @@ pub fn draw(
             egui::pos2(rect.left(), top),
             egui::vec2(rect.width(), ROW_H),
         );
-        let response = ui.interact(row_rect, ui.scope_id().with(("bar", row)), egui::Sense::click());
+        let response = ui.interact(
+            row_rect,
+            ui.scope_id().with(("bar", row)),
+            egui::Sense::click(),
+        );
 
         if let Some(label) = labels.get(row) {
             painter.text(
@@ -66,10 +68,8 @@ pub fn draw(
             );
         }
 
-        let track = egui::Rect::from_min_size(
-            egui::pos2(plot_left, top + 2.0),
-            egui::vec2(plot_w, 10.0),
-        );
+        let track =
+            egui::Rect::from_min_size(egui::pos2(plot_left, top + 2.0), egui::vec2(plot_w, 10.0));
         painter.rect_filled(track, 2.0, palette.grid);
 
         if hop.max >= 0.0 {
@@ -79,19 +79,13 @@ pub fn draw(
             let from = x(min_ms);
             let to = x(max_ms).max(from + 1.0);
             painter.rect_filled(
-                egui::Rect::from_min_max(
-                    egui::pos2(from, top + 2.0),
-                    egui::pos2(to, top + 12.0),
-                ),
+                egui::Rect::from_min_max(egui::pos2(from, top + 2.0), egui::pos2(to, top + 12.0)),
                 2.0,
                 palette.muted.gamma_multiply(0.45),
             );
             let avg_x = x(avg_ms);
             painter.rect_filled(
-                egui::Rect::from_center_size(
-                    egui::pos2(avg_x, top + 7.0),
-                    egui::vec2(3.0, ROW_H),
-                ),
+                egui::Rect::from_center_size(egui::pos2(avg_x, top + 7.0), egui::vec2(3.0, ROW_H)),
                 0.0,
                 rtt_color(avg_ms, th.rtt_warn, th.rtt_bad, palette),
             );

@@ -49,6 +49,14 @@ Quando ho visto che il progetto originale si era fermato, ho deciso di riprender
 
 Spero che vi piaccia. Come sempre, se avete consigli, segnalazioni o correzioni, aprite una pull request o scrivere a 4lbis@linuxmail.com
 
+## Video
+
+<p align="center">
+  <img src="docs/video/pingnoo-renew-demo.gif" alt="video demo pingnoo-renew (loop)" width="640">
+</p>
+
+*Un minuto di tour dell'app, in loop: finestra e temi, tabella degli hop, pannello Logstalgia, corsie RTT e jitter, barre, linea di dettaglio con zoom, gauge, sonde HTTP/DNS/MTU, esporta grafici, PNG e HTML offline, dashboard web, impostazioni e AppImage. La GIF qui sopra gira in loop su GitHub; la versione MP4 1280×720 25 fps è in [docs/video/pingnoo-renew-demo.mp4](docs/video/pingnoo-renew-demo.mp4).*
+
 ## La finestra, sezione per sezione
 
 Le cinque sezioni sono collassabili con una freccia grigia a destra del titolo, tutte aperte all'avvio; lo scroll è unico sul lato sinistro della finestra.
@@ -219,6 +227,25 @@ Un clic sulla barra seleziona l'hop.
 
 *Ognuno con la tacca del valore dentro la banda verde.*
 
+### Sonde HTTP/HTTPS, DNS e MTU
+
+<img src="docs/screenshots/sonde.png" alt="sonde HTTP, DNS e MTU nella riga dei gauge e nella linea di dettaglio">
+
+*Le sonde extra nella fascia in basso:*
+
+- **1** gauge `HTTP (ms)`, `DNS (ms)` e `MTU (B)` in una seconda riga, con il nome della sonda in piccolo sotto (`example.com`, `google.it`, `percorso`)
+- **2** la linea di dettaglio con le tre serie: RTT azzurra, HTTP viola, DNS arancione
+- **3** lo zoom automatico: 1000 ms se l'host è un dominio, 100 ms se è un IP
+
+*Impostazioni → Sonde: il campo URL HTTP/HTTPS (vuoto = sonda spenta, es. `https://example.com/`; richiesta HEAD con fallback GET, timeout 5 s) e la checkbox `Sonda DNS`, attiva di default (query A del nome host della sessione al resolver di sistema, primo nameserver IPv4; saltata se il campo Host è un IP). La sonda MTU (PMTUD via UDP con DF, senza privilegi) è sempre attiva: misura l'MTU del percorso in byte, scala 1280–1500 con bande invertite (rosso sotto 1380, giallo 1380–1480, verde da 1480). Le sonde partono dopo la scoperta, allo stesso intervallo della sessione, e si salvano nel file sessione. Nell'app e nella dashboard web live le tre linee sono colorate e continue; nei file di stampa (PNG e HTML offline) i colori sono più scuri e i tratti diversi: RTT continua, HTTP tratteggiata, DNS puntinata, con legenda.*
+
+<img src="docs/screenshots/sonde-impostazioni.png" alt="sezione Sonde nelle Impostazioni">
+
+*La finestra Impostazioni, sezione Sonde:*
+
+- **1** il campo URL della sonda HTTP/HTTPS
+- **2** la checkbox della sonda DNS (query A del host di sessione)
+
 ### Timeline e mini-mappa
 
 <img src="docs/screenshots/timeline.png" alt="timeline e mini-mappa">
@@ -291,8 +318,8 @@ Le regole sono due, e si combinano: una lista di espressioni regolari scritte da
 *Il tasto `Web: OFFLINE/ONLINE` accanto a Impostazioni accende la dashboard: ascolta su tutte le interfacce (`0.0.0.0:8080`, una porta libera se occupata), senza password, raggiungibile su `http://<ip>:<porta>`; è pensata per la LAN ma resta esposta oltre se l'host ha IP pubblici.*
 
 - **1** la tabella degli hop
-- **2** i gauge circolari in tempo reale
-- **3** la linea di dettaglio con gli stessi controlli dell'app: 1000/400/200/100 ms (default 100), Ondulata/Spigoli; in fondo la striscia di celle TTL
+- **2** i gauge circolari in tempo reale, con la seconda riga HTTP/DNS/MTU quando le sonde sono attive
+- **3** la linea di dettaglio con gli stessi controlli dell'app: 1000/400/200/100 ms (default 100), Ondulata/Spigoli, e le linee extra HTTP (viola) e DNS (arancione) continue e colorate nel live; in fondo la striscia di celle TTL
 
 *Il link `Scarica HTML` nell'intestazione scarica uno snapshot del momento con lo stesso aspetto della dashboard, apribile offline (niente rete), in un file chiamato `pingnoo-snapshot-reverseloop_dev.html`: dove il browser lo permette chiede dove salvare, altrimenti usa il download del browser.*
 
@@ -300,7 +327,7 @@ Le regole sono due, e si combinano: una lista di espressioni regolari scritte da
 
 <img src="docs/screenshots/web-offline.png" alt="snapshot HTML offline, pronto per la stampa">
 
-*Lo snapshot HTML scaricato con `Scarica HTML`: sfondo bianco e testo scuro, pensato per stampare su un foglio bianco; gauge, linea di dettaglio, pulsanti 1000/400/200/100 (default 100) e tabella restano identici e leggibili.*
+*Lo snapshot HTML scaricato con `Scarica HTML`: sfondo bianco e testo scuro, pensato per stampare su un foglio bianco; gauge (anche la seconda riga HTTP/DNS/MTU con il nome della sonda), linea di dettaglio con le tre linee distinte in stampa (RTT continua, HTTP tratteggiata, DNS puntinata, colori più scuri) e relativa legenda, pulsanti 1000/400/200/100 (default 100) e tabella restano leggibili.*
 
 ## Esporta grafici (PNG)
 
@@ -315,7 +342,7 @@ Le regole sono due, e si combinano: una lista di espressioni regolari scritte da
 
 <img src="docs/screenshots/export-png.png" alt="PNG esportato, unico file bianco">
 
-*Il PNG esportato: un unico file `pingnoo-grafici-reverseloop_dev.png` con tutti i grafici selezionati impilati in verticale, lo stesso range temporale su tutti, sfondo bianco e testo scuro per la stampa su carta. In cima a ogni grafico c'è l'intestazione `il mio host -> <target>` e l'intervallo `dal <data e ora> al <data e ora> UTC`.*
+*Il PNG esportato: un unico file `pingnoo-grafici-reverseloop_dev.png` con tutti i grafici selezionati impilati in verticale, lo stesso range temporale su tutti, sfondo bianco e testo scuro per la stampa su carta. Il PNG include i gauge extra HTTP/DNS/MTU con il nome della sonda e, nella linea di dettaglio, le tre linee distinte per la stampa (RTT continua, HTTP tratteggiata, DNS puntinata, colori più scuri) con legenda. In cima a ogni grafico c'è l'intestazione `il mio host -> <target>` e l'intervallo `dal <data e ora> al <data e ora> UTC`.*
 
 ## Riga di comando
 
@@ -345,7 +372,7 @@ Serve un toolchain Rust con l'edizione 2021 e le librerie di runtime elencate in
 cd rust && cargo build --release
 ```
 
-Il binario è `rust/target/release/pingnoo-renew`. Senza argomenti apre la GUI; `--ping` e `--traceroute` girano senza finestra. Le dipendenze dirette sono poche: `eframe` 0.38 con backend `glow`, `egui_plot` 0.39, `libc`, più `regex`, `serde` e `serde_json` arrivate con questa fase.
+Il binario è `rust/target/release/pingnoo-renew`. Senza argomenti apre la GUI; `--ping` e `--traceroute` girano senza finestra. Le dipendenze dirette sono poche: `eframe` 0.38 con backend `glow`, `egui_plot` 0.39, `libc`, `regex`, `serde` e `serde_json`, più `ureq` 2 (rustls) per la sonda HTTP/HTTPS, `rfd` 0.18 per il dialog di salvataggio e `png` 0.18 per l'export.
 
 </details>
 
@@ -399,7 +426,7 @@ Il file di sessione è JSON: host, intervallo, `started_epoch`, e per ogni hop T
 <details>
 <summary>Impostazioni salvate</summary>
 
-Le preferenze stanno in `~/.config/pingnoo-renew/settings.json` (o sotto `$XDG_CONFIG_HOME`), in JSON leggibile. Contengono tema, scala dell'interfaccia (default 1,25, limitata a 1,0–2,0), intervallo, le sei soglie di RTT, jitter e perdita, la soglia di alert, l'interruttore del masking, il flag dell'IP pubblico e la lista di regex. I campi mancanti in un file vecchio tornano al default, quindi un aggiornamento non rompe il file.
+Le preferenze stanno in `~/.config/pingnoo-renew/settings.json` (o sotto `$XDG_CONFIG_HOME`), in JSON leggibile. Contengono tema, scala dell'interfaccia (default 1,25, limitata a 1,0–2,0), intervallo, le sei soglie di RTT, jitter e perdita, la soglia di alert, l'interruttore del masking, il flag dell'IP pubblico, la lista di regex, l'URL della sonda HTTP (`http_probe_url`, vuoto = spenta) e la sonda DNS (`dns_probe`, attiva di default). I campi mancanti in un file vecchio tornano al default, quindi un aggiornamento non rompe il file.
 
 </details>
 

@@ -48,7 +48,11 @@ pub fn paint(
         }
         Icon::Pause => {
             let bar = egui::vec2(r * 0.32, r * 1.5);
-            painter.rect_filled(egui::Rect::from_center_size(at(-0.32, 0.0), bar), 0.0, color);
+            painter.rect_filled(
+                egui::Rect::from_center_size(at(-0.32, 0.0), bar),
+                0.0,
+                color,
+            );
             painter.rect_filled(egui::Rect::from_center_size(at(0.32, 0.0), bar), 0.0, color);
         }
         Icon::Target => {
@@ -123,7 +127,14 @@ mod tests {
         egui::__run_test_ui(|ui| {
             let painter = ui.painter();
             for icon in ALL {
-                paint(painter, icon, egui::pos2(10.0, 10.0), 20.0, egui::Color32::WHITE, 1.5);
+                paint(
+                    painter,
+                    icon,
+                    egui::pos2(10.0, 10.0),
+                    20.0,
+                    egui::Color32::WHITE,
+                    1.5,
+                );
             }
         });
         assert_eq!(ALL.len(), 8);
