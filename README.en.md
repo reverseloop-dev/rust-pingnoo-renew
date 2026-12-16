@@ -45,7 +45,7 @@ Until now I had always built my tools from scratch, but I missed Pingnoo: on man
 * **Asymmetric routing or congested peering:** the outbound path to a server or cloud service looks fast, but the return goes through a different, congested path, or a single AS shows loss only towards specific destinations.
 * **Slow or unreachable DNS:** pages or apps take seconds to start even when the network connection has low latency, a sign that the bottleneck is name resolution and not packet transport.
 
-When I saw that the original project had stalled, I decided to pick it up again with a twofold goal: give it new features and a more modern interface. Since I was at it, with the help of AI I rewrote it entirely in **Rust** to aim for high performance, responsiveness and a code base that is simpler to maintain over time.
+When I saw that the original project had stalled, I decided to pick it up again with a twofold goal: **give it new features** and a more modern interface. Since I was at it, I recompiled it entirely in **Rust** to aim for high performance, responsiveness and a code base that is simpler to maintain over time.
 
 I hope you like it. As usual, if you have advice, reports or fixes, open a pull request.
 
