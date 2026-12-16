@@ -57,19 +57,38 @@ Le cinque sezioni sono collassabili con una freccia grigia a destra del titolo, 
 
 <img src="docs/screenshots/menu.png" alt="barra dei comandi">
 
-*La barra dei comandi: a sinistra il nome, i campi Host e Intervallo (Invio in uno dei due campi avvia la sessione), poi 1 Avvia/Pausa, 2 Maschera (attiva/disattiva il mascheramento), 3 Esporta, 4 Impostazioni, 5 il tasto `Web: OFFLINE/ONLINE` per la dashboard web, 6 il tasto `Esporta grafici`, 7 la firma `written by reverseloop-dev`, 8 il nome del tema corrente e il toggle sole/luna. Sotto la barra corre la riga di stato.*
+*La barra dei comandi. A sinistra il nome, i campi Host e Intervallo (Invio in uno dei due campi avvia la sessione). Poi:*
+
+- **1** Avvia/Pausa
+- **2** Maschera: attiva/disattiva il mascheramento
+- **3** Esporta
+- **4** Impostazioni
+- **5** il tasto `Web: OFFLINE/ONLINE` per la dashboard web
+- **6** il tasto `Esporta grafici`
+- **7** la firma `written by reverseloop-dev`
+- **8** il nome del tema corrente e il toggle sole/luna
+
+*Sotto la barra corre la riga di stato.*
 
 ### Schede delle sessioni
 
 <img src="docs/screenshots/tabs.png" alt="schede delle sessioni">
 
-*Più sessioni in parallelo: 1 la scheda attiva, con la sua `×` di chiusura dentro la scheda, 2 la seconda scheda di sessione, 3 il `+` che apre una nuova sessione.*
+*Più sessioni in parallelo:*
+
+- **1** la scheda attiva, con la sua `×` di chiusura dentro la scheda
+- **2** la seconda scheda di sessione
+- **3** il `+` che apre una nuova sessione
 
 ### Tabella degli hop
 
 <img src="docs/screenshots/hops.png" alt="tabella degli hop">
 
-*Una riga per TTL con indirizzo, hostname, perdita, ultimo/minimo/medio/massimo RTT e jitter: RTT e jitter in millisecondi, perdita in percentuale. 1 la riga selezionata, tinta a tutta larghezza con una barra d'accento a sinistra, 2 la riga della destinazione in allarme, con tinta e barra rosse, 3 la colonna del jitter.*
+*Una riga per TTL con indirizzo, hostname, perdita, ultimo/minimo/medio/massimo RTT e jitter: RTT e jitter in millisecondi, perdita in percentuale.*
+
+- **1** la riga selezionata, tinta a tutta larghezza con una barra d'accento a sinistra
+- **2** la riga della destinazione in allarme, con tinta e barra rosse
+- **3** la colonna del jitter
 
 Il campo `Cerca` filtra le righe per TTL, indirizzo o hostname.
 
@@ -77,7 +96,14 @@ Il campo `Cerca` filtra le righe per TTL, indirizzo o hostname.
 
 <img src="docs/screenshots/pong.png" alt="pannello Logstalgia accanto alla tabella">
 
-*Alla destra della tabella, il traffico in stile Logstalgia: «il mio host» sta a sinistra e per ogni IP c'è un'asticella (paletta); lo switch `Tutti gli hop` mostra tutte le palette, altrimenti quella dell'hop selezionato. 1 le palline sono le sonde ping: una pallina per sonda reale, il tempo di volo è limitato a 300–5000 ms per leggibilità, 2 colore verde/giallo/rosso secondo la latenza, 3 il pacchetto perso è grigio e si dissolve, con la scia a fumo, 4 al colpo la paletta colpita lampeggia per 3 s e parte un'onda d'urto. La striscia di log in alto elenca le sonde come `seq N · X ms` (o `seq N · perso`).*
+*Alla destra della tabella, il traffico in stile Logstalgia: «il mio host» sta a sinistra e per ogni IP c'è un'asticella (paletta); lo switch `Tutti gli hop` mostra tutte le palette, altrimenti quella dell'hop selezionato.*
+
+- **1** le palline sono le sonde ping: una pallina per sonda reale, il tempo di volo è limitato a 300–5000 ms per leggibilità
+- **2** colore verde/giallo/rosso secondo la latenza
+- **3** il pacchetto perso è grigio e si dissolve, con la scia a fumo
+- **4** al colpo la paletta colpita lampeggia per 3 s e parte un'onda d'urto
+
+*La striscia di log in alto elenca le sonde come `seq N · X ms` (o `seq N · perso`).*
 
 ### Corsie RTT
 
@@ -85,7 +111,14 @@ Il campo `Cerca` filtra le righe per TTL, indirizzo o hostname.
 |---|---|
 | <img src="docs/screenshots/lanes-dark.png" alt="corsie RTT, tema scuro"> | <img src="docs/screenshots/lanes-yellow.png" alt="corsie RTT, tema giallo"> |
 
-*Una corsia per hop, un campione per colonna: 1 verde = RTT basso, 2 giallo = RTT medio, 3 rosso = picco oltre la soglia alta, 4 la croce, più piccola, del pacchetto perso. Sotto le corsie l'asse del tempo va da `-600 s` a `0 s`.*
+*Una corsia per hop, un campione per colonna:*
+
+- **1** verde = RTT basso
+- **2** giallo = RTT medio
+- **3** rosso = picco oltre la soglia alta
+- **4** la croce, più piccola, del pacchetto perso
+
+*Sotto le corsie l'asse del tempo va da `-600 s` a `0 s`.*
 
 Passando il mouse su una corsia compare un tooltip con minimo e massimo in ms, il tempo e l'ora UTC; un clic sulla corsia seleziona l'hop.
 
@@ -95,13 +128,24 @@ L'RTT è il tempo che un pacchetto impiega per arrivare a un hop e tornare indie
 
 <img src="docs/screenshots/legend.png" alt="legenda delle soglie">
 
-*La legenda ripete i limiti in uso: 1 verde sotto i 30 ms, 2 giallo sotto i 100 ms, 3 rosso da 100 ms in su, 4 la croce dei pacchetti persi. Le stesse soglie si cambiano dalle Impostazioni.*
+*La legenda ripete i limiti in uso:*
+
+- **1** verde sotto i 30 ms
+- **2** giallo sotto i 100 ms
+- **3** rosso da 100 ms in su
+- **4** la croce dei pacchetti persi
+
+*Le stesse soglie si cambiano dalle Impostazioni.*
 
 ### Corsie di jitter
 
 <img src="docs/screenshots/jitter-lanes.png" alt="corsie di jitter">
 
-*Come le corsie RTT, ma sulla variazione fra un campione e l'altro: 1 una cella di jitter alto, 2 una cella di jitter basso, 3 la legenda del blocco con le soglie di jitter, 10 ms e 30 ms.*
+*Come le corsie RTT, ma sulla variazione fra un campione e l'altro:*
+
+- **1** una cella di jitter alto
+- **2** una cella di jitter basso
+- **3** la legenda del blocco con le soglie di jitter, 10 ms e 30 ms
 
 Il jitter è la variazione tra un RTT e il successivo: più è alto, più la connessione è instabile.
 
@@ -109,7 +153,10 @@ Il jitter è la variazione tra un RTT e il successivo: più è alto, più la con
 
 <img src="docs/screenshots/bars.png" alt="barre RTT per hop">
 
-*Un colpo d'occhio sulla distribuzione: 1 la barra va dal minimo al massimo, 2 il marcatore indica il valore medio sulla barra min-max.*
+*Un colpo d'occhio sulla distribuzione:*
+
+- **1** la barra va dal minimo al massimo
+- **2** il marcatore indica il valore medio sulla barra min-max
 
 Un clic sulla barra seleziona l'hop.
 
@@ -119,11 +166,23 @@ Un clic sulla barra seleziona l'hop.
 |---|---|
 | <img src="docs/screenshots/detail-wavy.png" alt="linea di dettaglio ondulata"> | <img src="docs/screenshots/detail-corners.png" alt="linea di dettaglio a spigoli"> |
 
-*Lo stesso hop, due modi di disegnare la linea: 1 la legenda, sopra il grafico, 2 l'asse y in millisecondi, da 0 al fondo scala dello zoom (1000/400/200/100 ms, default 100), 3 l'asse x `◀ Secondi ▶` limitato alla finestra, mai sotto zero, 4 le crocette rosse dei timeout. I pulsanti di zoom 1000/400/200/100 ms (il 1000 ms è il primo) e la rotella cambiano scala fino a griglie da 10 ms; la griglia verticale ha 10 righe costanti e, sotto il grafico, la riga `1 quadratino = … ms/s` dice quanto vale ogni quadratino. La freccia punta allo stesso picco, arrotondato nella versione ondulata e spezzato in quella a spigoli. La scelta si fa dal selettore Ondulata/Spigoli accanto alla linea di dettaglio.*
+*Lo stesso hop, due modi di disegnare la linea:*
+
+- **1** la legenda, sopra il grafico
+- **2** l'asse y in millisecondi, da 0 al fondo scala dello zoom (1000/400/200/100 ms, default 100)
+- **3** l'asse x `◀ Secondi ▶` limitato alla finestra, mai sotto zero
+- **4** le crocette rosse dei timeout
+
+*I pulsanti di zoom 1000/400/200/100 ms (il 1000 ms è il primo) e la rotella cambiano scala fino a griglie da 10 ms; la griglia verticale ha 10 righe costanti e, sotto il grafico, la riga `1 quadratino = … ms/s` dice quanto vale ogni quadratino. La freccia punta allo stesso picco, arrotondato nella versione ondulata e spezzato in quella a spigoli. La scelta si fa dal selettore Ondulata/Spigoli accanto alla linea di dettaglio.*
 
 <img src="docs/screenshots/detail-pair.png" alt="le due rese della linea di dettaglio affiancate">
 
-*Le due rese affiancate, dallo stesso istante: 1 ondulata, 2 a spigoli, con lo stesso picco nello stesso punto.*
+*Le due rese affiancate, dallo stesso istante:*
+
+- **1** ondulata
+- **2** a spigoli
+
+*Con lo stesso picco nello stesso punto.*
 
 <img src="docs/screenshots/detail-zoom.png" alt="zoom della linea di dettaglio">
 
@@ -135,7 +194,16 @@ Un clic sulla barra seleziona l'hop.
 |---|---|---|
 | <img src="docs/screenshots/gauge-loss.png" alt="gauge della perdita"> | <img src="docs/screenshots/gauge-rtt.png" alt="gauge del RTT"> | <img src="docs/screenshots/gauge-jitter.png" alt="gauge del jitter"> |
 
-*Un gauge per metrica: 1 banda verde, 2 banda gialla, 3 banda rossa, 4 la tacca che segna il valore, con il numero al centro, 5 l'etichetta con l'unità, 6 minimo e massimo ai lati della scala. Le tre bande restano sempre visibili, la parte oltre il valore è attenuata e non c'è arco azzurro. I gauge riassumono l'hop di destinazione (l'ultimo hop con un indirizzo).*
+*Un gauge per metrica:*
+
+- **1** banda verde
+- **2** banda gialla
+- **3** banda rossa
+- **4** la tacca che segna il valore, con il numero al centro
+- **5** l'etichetta con l'unità
+- **6** minimo e massimo ai lati della scala
+
+*Le tre bande restano sempre visibili, la parte oltre il valore è attenuata e non c'è arco azzurro. I gauge riassumono l'hop di destinazione (l'ultimo hop con un indirizzo).*
 
 <img src="docs/screenshots/gauges-yellow.png" alt="i tre gauge insieme, tema giallo">
 
@@ -143,41 +211,72 @@ Un clic sulla barra seleziona l'hop.
 
 <img src="docs/screenshots/gauges-good.png" alt="i tre gauge tutti in fascia verde">
 
-*I tre gauge con tutti i valori in fascia verde: 1 perdita, 2 RTT medio, 3 jitter, ognuno con la tacca del valore dentro la banda verde.*
+*I tre gauge con tutti i valori in fascia verde:*
+
+- **1** perdita
+- **2** RTT medio
+- **3** jitter
+
+*Ognuno con la tacca del valore dentro la banda verde.*
 
 ### Timeline e mini-mappa
 
 <img src="docs/screenshots/timeline.png" alt="timeline e mini-mappa">
 
-*1 lo slider sposta una finestra di 600 s lungo l'intera sessione registrata, i pulsanti ◀/▶ la spostano di 300 s, 2 la mini-mappa mostra l'intera sessione e la finestra attiva, 3 il pulsante Live torna in tempo reale; un clic sulla mini-mappa salta a quel punto.*
+- **1** lo slider sposta una finestra di 600 s lungo l'intera sessione registrata, i pulsanti ◀/▶ la spostano di 300 s
+- **2** la mini-mappa mostra l'intera sessione e la finestra attiva
+- **3** il pulsante Live torna in tempo reale
+
+*Un clic sulla mini-mappa salta a quel punto.*
 
 ### Scoperta del percorso
 
 <img src="docs/screenshots/discovery.png" alt="scoperta del percorso in corso">
 
-*Durante la scoperta la tabella si riempie un hop alla volta: 1 la barra di avanzamento, una striscia sottile sotto il testo che non copre la scritta; alla fine gli hop che rispondono diventano bersagli ping e i grafici partono.*
+*Durante la scoperta la tabella si riempie un hop alla volta:*
+
+- **1** la barra di avanzamento, una striscia sottile sotto il testo che non copre la scritta
+
+*Alla fine gli hop che rispondono diventano bersagli ping e i grafici partono.*
 
 ### Quando qualcosa va storto
 
 <img src="docs/screenshots/error-state.png" alt="sessione in errore per risoluzione fallita">
 
-*Una risoluzione fallita: 1 la sessione segnalata in errore, 2 il messaggio nella riga di stato. La finestra resta aperta e si può correggere l'host.*
+*Una risoluzione fallita:*
+
+- **1** la sessione segnalata in errore
+- **2** il messaggio nella riga di stato
+
+*La finestra resta aperta e si può correggere l'host.*
 
 ## Mascherare gli host
 
 <img src="docs/screenshots/masking.png" alt="tabella con il mascheramento attivo">
 
-*Con il mascheramento attivo: 1 gli IP pubblici sostituiti da `***`, 2 gli hostname mascherati, 3 gli indirizzi privati ancora visibili.*
+*Con il mascheramento attivo:*
+
+- **1** gli IP pubblici sostituiti da `***`
+- **2** gli hostname mascherati
+- **3** gli indirizzi privati ancora visibili
 
 Le regole sono due, e si combinano: una lista di espressioni regolari scritte dall'utente e il rilevamento automatico dell'IP pubblico (tutto ciò che non è privato, loopback, link-local, CGNAT o `0.0.0.0/8`). Il mascheramento vale per tabella, grafici, report, CSV, appunti e dashboard web.
 
 <img src="docs/screenshots/settings.png" alt="finestra delle impostazioni">
 
-*La finestra Impostazioni: 1 il cursore Scala dell'interfaccia (default 1,25, da 1,0 a 2,0), 2 le soglie; tema, intervallo e mascheramento stanno nella stessa finestra.*
+*La finestra Impostazioni:*
+
+- **1** il cursore Scala dell'interfaccia (default 1,25, da 1,0 a 2,0)
+- **2** le soglie
+
+*Tema, intervallo e mascheramento stanno nella stessa finestra.*
 
 <img src="docs/screenshots/settings-invalid.png" alt="impostazioni con una regex non valida">
 
-*Con una regex non valida: 1 il campo delle regex, 2 l'elenco delle regex scartate, che le segnala invece di applicarle.*
+*Con una regex non valida:*
+
+- **1** il campo delle regex
+- **2** l'elenco delle regex scartate, che le segnala invece di applicarle
 
 ## Report, export e sessioni
 
@@ -189,7 +288,15 @@ Le regole sono due, e si combinano: una lista di espressioni regolari scritte da
 
 <img src="docs/screenshots/web.png" alt="dashboard web">
 
-*Il tasto `Web: OFFLINE/ONLINE` accanto a Impostazioni accende la dashboard: ascolta su tutte le interfacce (`0.0.0.0:8080`, una porta libera se occupata), senza password, raggiungibile su `http://<ip>:<porta>`; è pensata per la LAN ma resta esposta oltre se l'host ha IP pubblici. 1 la tabella degli hop, 2 i gauge circolari in tempo reale, 3 la linea di dettaglio con gli stessi controlli dell'app: 1000/400/200/100 ms (default 100), Ondulata/Spigoli; in fondo la striscia di celle TTL. Il link `Scarica HTML` nell'intestazione scarica uno snapshot del momento con lo stesso aspetto della dashboard, apribile offline (niente rete), in un file chiamato `pingnoo-snapshot-reverseloop_dev.html`: dove il browser lo permette chiede dove salvare, altrimenti usa il download del browser. Prudenza: non esporla su Internet senza protezione, perché chiunque raggiunga la porta vede i dati della sessione.*
+*Il tasto `Web: OFFLINE/ONLINE` accanto a Impostazioni accende la dashboard: ascolta su tutte le interfacce (`0.0.0.0:8080`, una porta libera se occupata), senza password, raggiungibile su `http://<ip>:<porta>`; è pensata per la LAN ma resta esposta oltre se l'host ha IP pubblici.*
+
+- **1** la tabella degli hop
+- **2** i gauge circolari in tempo reale
+- **3** la linea di dettaglio con gli stessi controlli dell'app: 1000/400/200/100 ms (default 100), Ondulata/Spigoli; in fondo la striscia di celle TTL
+
+*Il link `Scarica HTML` nell'intestazione scarica uno snapshot del momento con lo stesso aspetto della dashboard, apribile offline (niente rete), in un file chiamato `pingnoo-snapshot-reverseloop_dev.html`: dove il browser lo permette chiede dove salvare, altrimenti usa il download del browser.*
+
+*Prudenza: non esporla su Internet senza protezione, perché chiunque raggiunga la porta vede i dati della sessione.*
 
 <img src="docs/screenshots/web-offline.png" alt="snapshot HTML offline, pronto per la stampa">
 
@@ -199,7 +306,12 @@ Le regole sono due, e si combinano: una lista di espressioni regolari scritte da
 
 <img src="docs/screenshots/esporta-grafici.png" alt="finestra Esporta grafici">
 
-*La finestra Esporta grafici: 1 le checkbox dei grafici (corsie RTT, corsie jitter, barre RTT, linea di dettaglio, gauge, timeline), 2 i due cursori del range temporale, inizio e fine, con data e ora UTC accanto a ciascuno, 3 la cartella iniziale, 4 `Salva PNG`, che apre la finestra di salvataggio per scegliere dove salvare e con quale nome (predefinito `pingnoo-grafici-reverseloop_dev.png`).*
+*La finestra Esporta grafici:*
+
+- **1** le checkbox dei grafici (corsie RTT, corsie jitter, barre RTT, linea di dettaglio, gauge, timeline)
+- **2** i due cursori del range temporale, inizio e fine, con data e ora UTC accanto a ciascuno
+- **3** la cartella iniziale
+- **4** `Salva PNG`, che apre la finestra di salvataggio per scegliere dove salvare e con quale nome (predefinito `pingnoo-grafici-reverseloop_dev.png`)
 
 <img src="docs/screenshots/export-png.png" alt="PNG esportato, unico file bianco">
 

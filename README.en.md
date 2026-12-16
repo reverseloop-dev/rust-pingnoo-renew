@@ -57,19 +57,38 @@ The five sections can be collapsed with a grey arrow to the right of the title, 
 
 <img src="docs/screenshots/menu.png" alt="command bar">
 
-*The command bar: on the left the name and the Host and Intervallo fields (Enter in either field starts the session), then 1 Start/Pause, 2 Mask (toggles host masking), 3 Export, 4 Settings, 5 the `Web: OFFLINE/ONLINE` button for the web dashboard, 6 the `Esporta grafici` button, 7 the `written by reverseloop-dev` signature, 8 the current theme name and the sun/moon toggle. The status line runs under the bar.*
+*The command bar. On the left the name and the Host and Intervallo fields (Enter in either field starts the session). Then:*
+
+- **1** Start/Pause
+- **2** Mask: toggles host masking
+- **3** Export
+- **4** Settings
+- **5** the `Web: OFFLINE/ONLINE` button for the web dashboard
+- **6** the `Esporta grafici` button
+- **7** the `written by reverseloop-dev` signature
+- **8** the current theme name and the sun/moon toggle
+
+*The status line runs under the bar.*
 
 ### Session tabs
 
 <img src="docs/screenshots/tabs.png" alt="session tabs">
 
-*Several sessions side by side: 1 the active tab, with its `×` close button inside the tab, 2 the second session tab, 3 the `+` that opens a new session.*
+*Several sessions side by side:*
+
+- **1** the active tab, with its `×` close button inside the tab
+- **2** the second session tab
+- **3** the `+` that opens a new session
 
 ### Hop table
 
 <img src="docs/screenshots/hops.png" alt="hop table">
 
-*One row per TTL with address, hostname, loss, last/min/mean/max RTT and jitter: RTT and jitter in milliseconds, loss in percent. 1 the selected row, tinted across its full width with an accent bar on the left, 2 the target row in alarm, with a red tint and a red bar, 3 the jitter column.*
+*One row per TTL with address, hostname, loss, last/min/mean/max RTT and jitter: RTT and jitter in milliseconds, loss in percent.*
+
+- **1** the selected row, tinted across its full width with an accent bar on the left
+- **2** the target row in alarm, with a red tint and a red bar
+- **3** the jitter column
 
 The `Cerca` (Search) field filters the rows by TTL, address or hostname.
 
@@ -77,7 +96,14 @@ The `Cerca` (Search) field filters the rows by TTL, address or hostname.
 
 <img src="docs/screenshots/pong.png" alt="Logstalgia panel next to the table">
 
-*To the right of the table, the traffic in Logstalgia style: "il mio host" (my host) sits on the left and every IP has its own paddle; the `Tutti gli hop` switch shows all paddles, otherwise only the selected hop's. 1 the balls are the ping probes: one ball per real probe, flight time is clamped to 300–5000 ms for legibility, 2 green/yellow/red colour based on latency, 3 a lost packet is grey and dissolves, leaving a smoke trail, 4 on impact the struck paddle flashes for 3 s and a shockwave starts. The log strip at the top lists probes as `seq N · X ms` (or `seq N · perso`).*
+*To the right of the table, the traffic in Logstalgia style: "il mio host" (my host) sits on the left and every IP has its own paddle; the `Tutti gli hop` switch shows all paddles, otherwise only the selected hop's.*
+
+- **1** the balls are the ping probes: one ball per real probe, flight time is clamped to 300–5000 ms for legibility
+- **2** green/yellow/red colour based on latency
+- **3** a lost packet is grey and dissolves, leaving a smoke trail
+- **4** on impact the struck paddle flashes for 3 s and a shockwave starts
+
+*The log strip at the top lists probes as `seq N · X ms` (or `seq N · perso`).*
 
 ### RTT lanes
 
@@ -85,7 +111,14 @@ The `Cerca` (Search) field filters the rows by TTL, address or hostname.
 |---|---|
 | <img src="docs/screenshots/lanes-dark.png" alt="RTT lanes, dark theme"> | <img src="docs/screenshots/lanes-yellow.png" alt="RTT lanes, yellow theme"> |
 
-*One lane per hop, one sample per column: 1 green = low RTT, 2 yellow = medium RTT, 3 red = spike above the high threshold, 4 the smaller cross of a lost packet. The time axis runs under the lanes from `-600 s` to `0 s`.*
+*One lane per hop, one sample per column:*
+
+- **1** green = low RTT
+- **2** yellow = medium RTT
+- **3** red = spike above the high threshold
+- **4** the smaller cross of a lost packet
+
+*The time axis runs under the lanes from `-600 s` to `0 s`.*
 
 Hovering over a lane shows a tooltip with minimum and maximum in ms, the time and the UTC clock; a click on the lane selects the hop.
 
@@ -95,13 +128,24 @@ RTT is the time a packet takes to reach a hop and come back, measured in millise
 
 <img src="docs/screenshots/legend.png" alt="threshold legend">
 
-*The legend repeats the limits in use: 1 green under 30 ms, 2 yellow under 100 ms, 3 red from 100 ms up, 4 the cross for lost packets. The same thresholds are edited in Settings.*
+*The legend repeats the limits in use:*
+
+- **1** green under 30 ms
+- **2** yellow under 100 ms
+- **3** red from 100 ms up
+- **4** the cross for lost packets
+
+*The same thresholds are edited in Settings.*
 
 ### Jitter lanes
 
 <img src="docs/screenshots/jitter-lanes.png" alt="jitter lanes">
 
-*Like the RTT lanes, but for the variation between samples: 1 a cell of high jitter, 2 a cell of low jitter, 3 the block's legend with the jitter thresholds, 10 ms and 30 ms.*
+*Like the RTT lanes, but for the variation between samples:*
+
+- **1** a cell of high jitter
+- **2** a cell of low jitter
+- **3** the block's legend with the jitter thresholds, 10 ms and 30 ms
 
 Jitter is the variation between one RTT and the next: the higher it is, the more unstable the connection.
 
@@ -109,7 +153,10 @@ Jitter is the variation between one RTT and the next: the higher it is, the more
 
 <img src="docs/screenshots/bars.png" alt="RTT bars per hop">
 
-*Distribution at a glance: 1 the bar spans min to max, 2 the marker indicates the mean value on the min-max bar.*
+*Distribution at a glance:*
+
+- **1** the bar spans min to max
+- **2** the marker indicates the mean value on the min-max bar
 
 A click on the bar selects the hop.
 
@@ -119,11 +166,23 @@ A click on the bar selects the hop.
 |---|---|
 | <img src="docs/screenshots/detail-wavy.png" alt="wavy detail line"> | <img src="docs/screenshots/detail-corners.png" alt="cornered detail line"> |
 
-*The same hop drawn two ways: 1 the legend above the chart, 2 the y axis in milliseconds, from 0 to the zoom's full scale (1000/400/200/100 ms, default 100), 3 the x axis `◀ Secondi ▶` limited to the window, never below zero, 4 the red crosses of timeouts. The 1000/400/200/100 ms zoom buttons (1000 ms comes first) and the mouse wheel change the scale, down to grids of 10 ms; the vertical grid has 10 constant rows and, under the chart, the line `1 quadratino = … ms/s` says how much one square is worth. The arrow points at the same spike, rounded in the wavy version and broken into straight segments in the cornered one. The style is picked from the Ondulata/Spigoli selector next to the detail line.*
+*The same hop drawn two ways:*
+
+- **1** the legend above the chart
+- **2** the y axis in milliseconds, from 0 to the zoom's full scale (1000/400/200/100 ms, default 100)
+- **3** the x axis `◀ Secondi ▶` limited to the window, never below zero
+- **4** the red crosses of timeouts
+
+*The 1000/400/200/100 ms zoom buttons (1000 ms comes first) and the mouse wheel change the scale, down to grids of 10 ms; the vertical grid has 10 constant rows and, under the chart, the line `1 quadratino = … ms/s` says how much one square is worth. The arrow points at the same spike, rounded in the wavy version and broken into straight segments in the cornered one. The style is picked from the Ondulata/Spigoli selector next to the detail line.*
 
 <img src="docs/screenshots/detail-pair.png" alt="both detail line renderings side by side">
 
-*Both renderings side by side, from the same instant: 1 wavy, 2 corners, with the same spike in the same place.*
+*Both renderings side by side, from the same instant:*
+
+- **1** wavy
+- **2** corners
+
+*With the same spike in the same place.*
 
 <img src="docs/screenshots/detail-zoom.png" alt="detail line zoom">
 
@@ -135,7 +194,16 @@ A click on the bar selects the hop.
 |---|---|---|
 | <img src="docs/screenshots/gauge-loss.png" alt="loss gauge"> | <img src="docs/screenshots/gauge-rtt.png" alt="RTT gauge"> | <img src="docs/screenshots/gauge-jitter.png" alt="jitter gauge"> |
 
-*One gauge per metric: 1 green band, 2 yellow band, 3 red band, 4 the tick that marks the value, with the number in the middle, 5 the label with unit, 6 min and max at the sides of the scale. The three bands are always visible, the part beyond the value is dimmed and there is no blue arc. The gauges summarise the destination hop (the last hop with an address).*
+*One gauge per metric:*
+
+- **1** green band
+- **2** yellow band
+- **3** red band
+- **4** the tick that marks the value, with the number in the middle
+- **5** the label with unit
+- **6** min and max at the sides of the scale
+
+*The three bands are always visible, the part beyond the value is dimmed and there is no blue arc. The gauges summarise the destination hop (the last hop with an address).*
 
 <img src="docs/screenshots/gauges-yellow.png" alt="all three gauges, yellow theme">
 
@@ -143,41 +211,72 @@ A click on the bar selects the hop.
 
 <img src="docs/screenshots/gauges-good.png" alt="all three gauges in the green band">
 
-*The three gauges with every value in the green band: 1 loss, 2 mean RTT, 3 jitter, each with its value tick inside the green band.*
+*The three gauges with every value in the green band:*
+
+- **1** loss
+- **2** mean RTT
+- **3** jitter
+
+*Each with its value tick inside the green band.*
 
 ### Timeline and mini-map
 
 <img src="docs/screenshots/timeline.png" alt="timeline and mini-map">
 
-*1 the slider moves a 600 s window along the whole recorded session, the ◀/▶ buttons shift it by 300 s, 2 the mini-map shows the whole session and the active window, 3 the Live button jumps back to real time; a click on the mini-map jumps to that point.*
+- **1** the slider moves a 600 s window along the whole recorded session, the ◀/▶ buttons shift it by 300 s
+- **2** the mini-map shows the whole session and the active window
+- **3** the Live button jumps back to real time
+
+*A click on the mini-map jumps to that point.*
 
 ### Route discovery
 
 <img src="docs/screenshots/discovery.png" alt="route discovery in progress">
 
-*During discovery the table fills one hop at a time: 1 the progress bar, a thin strip under the text that does not cover the caption; when it ends, every hop that answers becomes a ping target and the charts start moving.*
+*During discovery the table fills one hop at a time:*
+
+- **1** the progress bar, a thin strip under the text that does not cover the caption
+
+*When it ends, every hop that answers becomes a ping target and the charts start moving.*
 
 ### When something goes wrong
 
 <img src="docs/screenshots/error-state.png" alt="session in error after a failed resolution">
 
-*A failed resolution: 1 the session flagged as an error, 2 the message in the status line. The window stays open and the host can be fixed.*
+*A failed resolution:*
+
+- **1** the session flagged as an error
+- **2** the message in the status line
+
+*The window stays open and the host can be fixed.*
 
 ## Masking hosts
 
 <img src="docs/screenshots/masking.png" alt="table with masking on">
 
-*With masking on: 1 public IPs replaced by `***`, 2 hostnames masked, 3 private addresses still visible.*
+*With masking on:*
+
+- **1** public IPs replaced by `***`
+- **2** hostnames masked
+- **3** private addresses still visible
 
 Two rules combine: a list of user-supplied regular expressions and automatic detection of public IPs (anything that is not private, loopback, link-local, CGNAT or `0.0.0.0/8`). Masking covers the table, the charts, the report, the CSV, the clipboard and the web dashboard.
 
 <img src="docs/screenshots/settings.png" alt="settings window">
 
-*The Settings window: 1 the Interface scale slider (default 1.25, from 1.0 to 2.0), 2 the thresholds; theme, interval and masking live in the same window.*
+*The Settings window:*
+
+- **1** the Interface scale slider (default 1.25, from 1.0 to 2.0)
+- **2** the thresholds
+
+*Theme, interval and masking live in the same window.*
 
 <img src="docs/screenshots/settings-invalid.png" alt="settings with an invalid regex">
 
-*With an invalid regex: 1 the regex field, 2 the list of discarded regexes, which reports them instead of applying them.*
+*With an invalid regex:*
+
+- **1** the regex field
+- **2** the list of discarded regexes, which reports them instead of applying them
 
 ## Report, export and saved sessions
 
@@ -189,7 +288,15 @@ Two rules combine: a list of user-supplied regular expressions and automatic det
 
 <img src="docs/screenshots/web.png" alt="web dashboard">
 
-*The `Web: OFFLINE/ONLINE` button next to Settings turns on the dashboard: it listens on all interfaces (`0.0.0.0:8080`, a free port if occupied), with no password, reachable at `http://<ip>:<port>`; it is meant for the LAN but stays exposed beyond it if the host has public IPs. 1 the hop table, 2 the round gauges in real time, 3 the detail line with the same controls as the app: 1000/400/200/100 ms (default 100), Ondulata/Spigoli; at the bottom the strip of TTL cells. The `Scarica HTML` link in the header downloads a snapshot of the current moment that looks like the dashboard and opens offline (no network), as a file named `pingnoo-snapshot-reverseloop_dev.html`: where the browser allows it asks where to save, otherwise it uses the browser download. Caution: do not expose it to the internet unprotected, because anyone who can reach the port sees the session data.*
+*The `Web: OFFLINE/ONLINE` button next to Settings turns on the dashboard: it listens on all interfaces (`0.0.0.0:8080`, a free port if occupied), with no password, reachable at `http://<ip>:<port>`; it is meant for the LAN but stays exposed beyond it if the host has public IPs.*
+
+- **1** the hop table
+- **2** the round gauges in real time
+- **3** the detail line with the same controls as the app: 1000/400/200/100 ms (default 100), Ondulata/Spigoli; at the bottom the strip of TTL cells
+
+*The `Scarica HTML` link in the header downloads a snapshot of the current moment that looks like the dashboard and opens offline (no network), as a file named `pingnoo-snapshot-reverseloop_dev.html`: where the browser allows it asks where to save, otherwise it uses the browser download.*
+
+*Caution: do not expose it to the internet unprotected, because anyone who can reach the port sees the session data.*
 
 <img src="docs/screenshots/web-offline.png" alt="offline HTML snapshot, print ready">
 
@@ -199,7 +306,12 @@ Two rules combine: a list of user-supplied regular expressions and automatic det
 
 <img src="docs/screenshots/esporta-grafici.png" alt="Esporta grafici window">
 
-*The Esporta grafici window: 1 the chart checkboxes (RTT lanes, jitter lanes, RTT bars, detail line, gauges, timeline), 2 the two time-range sliders, start and end, each with its UTC date and time, 3 the starting folder, 4 `Salva PNG`, which opens the save dialog to choose where to save and the file name (default `pingnoo-grafici-reverseloop_dev.png`).*
+*The Esporta grafici window:*
+
+- **1** the chart checkboxes (RTT lanes, jitter lanes, RTT bars, detail line, gauges, timeline)
+- **2** the two time-range sliders, start and end, each with its UTC date and time
+- **3** the starting folder
+- **4** `Salva PNG`, which opens the save dialog to choose where to save and the file name (default `pingnoo-grafici-reverseloop_dev.png`)
 
 <img src="docs/screenshots/export-png.png" alt="exported PNG, a single white file">
 
