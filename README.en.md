@@ -56,7 +56,7 @@ I hope you like it. As usual, if you have advice, reports or fixes, open a pull 
   </picture>
 </p>
 
-*One minute tour of the app, looping: window and themes, hop table, Logstalgia panel, RTT and jitter lanes, bars, detail line with zoom, gauges, HTTP/DNS/MTU probes, chart export, PNG and offline HTML, web dashboard, settings and AppImage. Where the browser supports animated WebP it loads the light version (3.7 MB); otherwise the GIF (5.4 MB). The 1280×720 25 fps MP4 version is at [docs/video/pingnoo-renew-demo.mp4](docs/video/pingnoo-renew-demo.mp4).*
+*One minute tour of the app, looping: window and themes, hop table, Logstalgia panel, RTT and jitter lanes, bars, detail line with zoom, gauges, HTTP/DNS/MTU probes, chart export, PNG and offline HTML, web dashboard, settings and AppImage. Where the browser supports animated WebP it loads the light version (5.0 MB); otherwise the GIF (5.4 MB). The 1280×720 25 fps MP4 version is at [docs/video/pingnoo-renew-demo.mp4](docs/video/pingnoo-renew-demo.mp4).*
 
 ## The window, section by section
 
