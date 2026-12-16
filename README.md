@@ -47,7 +47,7 @@ Finora avevo sempre costruito i miei strumenti da zero, ma Pingnoo mi mancava: i
 
 Quando ho visto che il progetto originale si era fermato, ho deciso di riprenderlo in mano con un doppio obiettivo: **dargli nuove funzionalità** e un'interfaccia più moderna. Già che c'ero, l'ho ricompilato interamente in **Rust** per puntare su prestazioni elevate, reattività e una base di codice più semplice da mantenere nel tempo.
 
-Spero che vi piaccia. Come sempre, se avete consigli, segnalazioni o correzioni, aprite una pull request o scriver a 4lbis@linuxmail.com
+Spero che vi piaccia. Come sempre, se avete consigli, segnalazioni o correzioni, aprite una pull request o scrivere a 4lbis@linuxmail.com
 
 ## La finestra, sezione per sezione
 
