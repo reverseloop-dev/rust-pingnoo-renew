@@ -326,6 +326,7 @@ Each hop keeps 3600 samples, the timeline window is 600 seconds, and the lanes a
 ## Coming soon
 
 - AppImage only: no native Windows application; on Windows use WSL. This choice keeps the focus on a single package so it is easier to keep up to date.
+- Alpine Linux port (in progress).
 - Likely Android port (APK).
 - Plugins
 - Map and GeoIP

@@ -326,6 +326,7 @@ Ogni hop tiene 3600 campioni, la finestra della timeline è di 600 secondi e il 
 ## In arrivo
 
 - Solo AppImage: niente applicazione nativa per Windows, su Windows si usa WSL. La scelta serve a concentrare le forze su un solo pacchetto, così da tenerlo aggiornato più facilmente.
+- Porting per Alpine Linux (in lavorazione).
 - Probabile porting per Android (APK).
 - Plugin
 - Mappa e GeoIP
