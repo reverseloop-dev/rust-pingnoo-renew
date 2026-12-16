@@ -50,10 +50,7 @@ Quando ho visto che il progetto originale si era fermato, ho deciso di riprender
 Spero che vi piaccia. Come sempre, se avete consigli, segnalazioni o correzioni, aprite una pull request o scrivere a 4lbis@linuxmail.com
 
 <p align="center">
-  <picture>
-    <source srcset="https://raw.githubusercontent.com/reverseloop-dev/rust-pingnoo-renew/main/docs/video/pingnoo-renew-demo.webp" type="image/webp">
-    <img src="https://raw.githubusercontent.com/reverseloop-dev/rust-pingnoo-renew/main/docs/video/pingnoo-renew-demo.gif" alt="video demo pingnoo-renew (loop)" width="640">
-  </picture>
+  <img src="https://raw.githubusercontent.com/reverseloop-dev/rust-pingnoo-renew/main/docs/video/pingnoo-renew-demo.gif" alt="video demo pingnoo-renew (loop)" width="640">
 </p>
 
 ## La finestra, sezione per sezione
