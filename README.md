@@ -45,7 +45,7 @@ Finora avevo sempre costruito i miei strumenti da zero, ma Pingnoo mi mancava: i
 * **Instradamento asimmetrico o peering saturo:** l'andata verso un server o un servizio cloud appare rapida, ma il ritorno passa da un percorso diverso e congestionato, oppure un singolo AS mostra perdite solo verso specifiche destinazioni.
 * **DNS lento o non raggiungibile:** le pagine o le app impiegano secondi a partire anche se la connessione di rete ha latenza bassa, segno che il collo di bottiglia è nella risoluzione dei nomi e non nel trasporto dei pacchetti.
 
-Quando ho visto che il progetto originale si era fermato, ho deciso di riprenderlo in mano con un doppio obiettivo: dargli nuove funzionalità e un'interfaccia più moderna. Già che c'ero, con l'aiuto dell'intelligenza artificiale l'ho riscritto interamente in **Rust** per puntare su prestazioni elevate, reattività e una base di codice più semplice da mantenere nel tempo.
+Quando ho visto che il progetto originale si era fermato, ho deciso di riprenderlo in mano con un doppio obiettivo: **dargli nuove funzionalità** e un'interfaccia più moderna. Già che c'ero, l'ho ricompilato interamente in **Rust** per puntare su prestazioni elevate, reattività e una base di codice più semplice da mantenere nel tempo.
 
 Spero che vi piaccia. Come sempre, se avete consigli, segnalazioni o correzioni, aprite una pull request.
 
