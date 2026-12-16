@@ -47,7 +47,7 @@ Until now I had always built my tools from scratch, but I missed Pingnoo: on man
 
 When I saw that the original project had stalled, I decided to pick it up again with a twofold goal: **give it new features** and a more modern interface. Since I was at it, I recompiled it entirely in **Rust** to aim for high performance, responsiveness and a code base that is simpler to maintain over time.
 
-I hope you like it. As usual, if you have advice, reports or fixes, open a pull request.
+I hope you like it. As usual, if you have advice, reports or fixes, open a pull request or write to 4lbis@linuxmail.com
 
 ## The window, section by section
 
