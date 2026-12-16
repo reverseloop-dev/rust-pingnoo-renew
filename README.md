@@ -38,6 +38,12 @@ Finora avevo sempre costruito i miei strumenti da zero, ma Pingnoo mi mancava: i
 * **Reti locali o Wi-Fi:** latenze o instabilità interne prima ancora di uscire su internet.
 * **Linea del provider (ISP):** congestioni o variazioni lungo i primi passaggi verso la rete esterna.
 * **Percorso intermedio o server remoto:** rallentamenti su nodi specifici lungo la rotta o sulla destinazione finale.
+* **VPN attive o tunnel cifrati:** il traffico esce fluido verso il primo nodo, ma schizza la latenza o cala la banda quando entra nel server VPN, oppure si blocca solo su certi servizi a causa di MTU o saturazione del concentratore VPN.
+* **Switch, cavi e porte di rete (inclusi link a 100 Mbps o loop):** un cavo danneggiato, una porta difettosa o una negoziazione degradata su uno switch possono creare micro-perdite o jitter tra due dispositivi della stessa LAN, anche quando il Wi-Fi o la fibra esterna sembrano a posto.
+* **Doppio NAT, firewall o router casalingo in affanno:** la connessione verso l'esterno funziona a tratti, ma la latenza cresce proprio sull'hop del router locale quando ci sono troppe connessioni simultanee, regole di NAT o un secondo router/modem in cascata.
+* **Roaming Wi-Fi o interferenze radio:** mentre ti sposti in casa o in ufficio, il dispositivo resta agganciato a un access point lontano o su un canale saturo: vedi subito picchi di latenza e packet loss sull'ultimo miglio wireless prima ancora di raggiungere il gateway.
+* **Instradamento asimmetrico o peering saturo:** l'andata verso un server o un servizio cloud appare rapida, ma il ritorno passa da un percorso diverso e congestionato, oppure un singolo AS mostra perdite solo verso specifiche destinazioni.
+* **DNS lento o non raggiungibile:** le pagine o le app impiegano secondi a partire anche se la connessione di rete ha latenza bassa, segno che il collo di bottiglia è nella risoluzione dei nomi e non nel trasporto dei pacchetti.
 
 Quando ho visto che il progetto originale si era fermato, ho deciso di riprenderlo in mano con un doppio obiettivo: dargli nuove funzionalità e un'interfaccia più moderna. Già che c'ero, con l'aiuto dell'intelligenza artificiale l'ho riscritto interamente in **Rust** per puntare su prestazioni elevate, reattività e una base di codice più semplice da mantenere nel tempo.
 
@@ -51,7 +57,7 @@ Le cinque sezioni sono collassabili con una freccia grigia a destra del titolo, 
 
 <img src="docs/screenshots/menu.png" alt="barra dei comandi">
 
-*La barra dei comandi: a sinistra il nome, i campi Host e Intervallo (Invio in uno dei due campi avvia la sessione), poi 1 Avvia/Pausa, 2 Maschera (attiva/disattiva il mascheramento), 3 Esporta, 4 Impostazioni, 5 il tasto `Web: OFFLINE/ONLINE` per la dashboard web, 6 il tasto Esporta 3D (Archify), 7 la firma `written by reverseloop-dev`, 8 il nome del tema corrente e il toggle sole/luna. Sotto la barra corre la riga di stato.*
+*La barra dei comandi: a sinistra il nome, i campi Host e Intervallo (Invio in uno dei due campi avvia la sessione), poi 1 Avvia/Pausa, 2 Maschera (attiva/disattiva il mascheramento), 3 Esporta, 4 Impostazioni, 5 il tasto `Web: OFFLINE/ONLINE` per la dashboard web, 6 il tasto `Esporta grafici`, 7 la firma `written by reverseloop-dev`, 8 il nome del tema corrente e il toggle sole/luna. Sotto la barra corre la riga di stato.*
 
 ### Schede delle sessioni
 
@@ -113,7 +119,7 @@ Un clic sulla barra seleziona l'hop.
 |---|---|
 | <img src="docs/screenshots/detail-wavy.png" alt="linea di dettaglio ondulata"> | <img src="docs/screenshots/detail-corners.png" alt="linea di dettaglio a spigoli"> |
 
-*Lo stesso hop, due modi di disegnare la linea: 1 la legenda, sopra il grafico, 2 l'asse y in millisecondi, da 0 al fondo scala dello zoom (400/200/100 ms, default 200), 3 l'asse x `◀ Secondi ▶` limitato alla finestra, mai sotto zero, 4 le crocette rosse dei timeout. I pulsanti di zoom 400/200/100 ms e la rotella cambiano scala fino a griglie da 10 ms; la griglia verticale ha 10 righe costanti e, sotto il grafico, la riga `1 quadratino = … ms/s` dice quanto vale ogni quadratino. La freccia punta allo stesso picco, arrotondato nella versione ondulata e spezzato in quella a spigoli. La scelta si fa dal selettore Ondulata/Spigoli accanto alla linea di dettaglio.*
+*Lo stesso hop, due modi di disegnare la linea: 1 la legenda, sopra il grafico, 2 l'asse y in millisecondi, da 0 al fondo scala dello zoom (1000/400/200/100 ms, default 100), 3 l'asse x `◀ Secondi ▶` limitato alla finestra, mai sotto zero, 4 le crocette rosse dei timeout. I pulsanti di zoom 1000/400/200/100 ms (il 1000 ms è il primo) e la rotella cambiano scala fino a griglie da 10 ms; la griglia verticale ha 10 righe costanti e, sotto il grafico, la riga `1 quadratino = … ms/s` dice quanto vale ogni quadratino. La freccia punta allo stesso picco, arrotondato nella versione ondulata e spezzato in quella a spigoli. La scelta si fa dal selettore Ondulata/Spigoli accanto alla linea di dettaglio.*
 
 <img src="docs/screenshots/detail-pair.png" alt="le due rese della linea di dettaglio affiancate">
 
@@ -121,7 +127,7 @@ Un clic sulla barra seleziona l'hop.
 
 <img src="docs/screenshots/detail-zoom.png" alt="zoom della linea di dettaglio">
 
-*Zoom a 100 ms con i pulsanti 400/200/100: 1 la griglia verticale a numero costante di righe, 2 l'asse x `◀ Secondi ▶`, 3 le crocette rosse dei timeout, 4 la riga `1 quadratino = … ms/s`.*
+*Zoom a 100 ms (il predefinito) con i pulsanti 1000/400/200/100: la griglia verticale a numero costante di righe, l'asse x `◀ Secondi ▶`, le crocette rosse dei timeout e la riga `1 quadratino = … ms/s`.*
 
 ### Gauge
 
@@ -183,11 +189,21 @@ Le regole sono due, e si combinano: una lista di espressioni regolari scritte da
 
 <img src="docs/screenshots/web.png" alt="dashboard web">
 
-*Il tasto `Web: OFFLINE/ONLINE` accanto a Impostazioni accende la dashboard: ascolta su tutte le interfacce (`0.0.0.0:8080`, una porta libera se occupata), senza password, raggiungibile su `http://<ip>:<porta>`; è pensata per la LAN ma resta esposta oltre se l'host ha IP pubblici. 1 la tabella degli hop, 2 i gauge circolari in tempo reale, 3 la linea di dettaglio con gli stessi controlli dell'app: 400/200/100 ms (default 200), Ondulata/Spigoli; in fondo la striscia di celle TTL. Prudenza: non esporla su Internet senza protezione, perché chiunque raggiunga la porta vede i dati della sessione.*
+*Il tasto `Web: OFFLINE/ONLINE` accanto a Impostazioni accende la dashboard: ascolta su tutte le interfacce (`0.0.0.0:8080`, una porta libera se occupata), senza password, raggiungibile su `http://<ip>:<porta>`; è pensata per la LAN ma resta esposta oltre se l'host ha IP pubblici. 1 la tabella degli hop, 2 i gauge circolari in tempo reale, 3 la linea di dettaglio con gli stessi controlli dell'app: 1000/400/200/100 ms (default 100), Ondulata/Spigoli; in fondo la striscia di celle TTL. Il link `Scarica HTML` nell'intestazione scarica uno snapshot del momento con lo stesso aspetto della dashboard, apribile offline (niente rete), in un file chiamato `pingnoo-snapshot-reverseloop_dev.html`: dove il browser lo permette chiede dove salvare, altrimenti usa il download del browser. Prudenza: non esporla su Internet senza protezione, perché chiunque raggiunga la porta vede i dati della sessione.*
 
-## Esporta 3D (Archify)
+<img src="docs/screenshots/web-offline.png" alt="snapshot HTML offline, pronto per la stampa">
 
-Il pulsante accanto a Web genera un HTML interattivo della rotta e lo apre nel browser. Richiede `node` e la skill Archify installata.
+*Lo snapshot HTML scaricato con `Scarica HTML`: sfondo bianco e testo scuro, pensato per stampare su un foglio bianco; gauge, linea di dettaglio, pulsanti 1000/400/200/100 (default 100) e tabella restano identici e leggibili.*
+
+## Esporta grafici (PNG)
+
+<img src="docs/screenshots/esporta-grafici.png" alt="finestra Esporta grafici">
+
+*La finestra Esporta grafici: 1 le checkbox dei grafici (corsie RTT, corsie jitter, barre RTT, linea di dettaglio, gauge, timeline), 2 i due cursori del range temporale, inizio e fine, con data e ora UTC accanto a ciascuno, 3 la cartella iniziale, 4 `Salva PNG`, che apre la finestra di salvataggio per scegliere dove salvare e con quale nome (predefinito `pingnoo-grafici-reverseloop_dev.png`).*
+
+<img src="docs/screenshots/export-png.png" alt="PNG esportato, unico file bianco">
+
+*Il PNG esportato: un unico file `pingnoo-grafici-reverseloop_dev.png` con tutti i grafici selezionati impilati in verticale, lo stesso range temporale su tutti, sfondo bianco e testo scuro per la stampa su carta. In cima a ogni grafico c'è l'intestazione `il mio host -> <target>` e l'intervallo `dal <data e ora> al <data e ora> UTC`.*
 
 ## Riga di comando
 
@@ -309,7 +325,8 @@ Ogni hop tiene 3600 campioni, la finestra della timeline è di 600 secondi e il 
 
 ## In arrivo
 
-- Applicazione per Windows
+- Solo AppImage: niente applicazione nativa per Windows, su Windows si usa WSL. La scelta serve a concentrare le forze su un solo pacchetto, così da tenerlo aggiornato più facilmente.
+- Probabile porting per Android (APK).
 - Plugin
 - Mappa e GeoIP
 - Lingua dell'interfaccia: italiano e inglese selezionabili dalle impostazioni
@@ -321,3 +338,7 @@ pingnoo-renew è distribuito con la [GNU General Public License v3.0](LICENSE), 
 ## Crediti
 
 Questa versione non ufficiale nasce da [pingnoo](https://github.com/nedrysoft/pingnoo) e non è affiliata né approvata dal progetto originale. Grazie a Nedrysoft e Adrian Carpenter, che hanno creato e mantenuto pingnoo, e a chiunque ci abbia contribuito: la riscrittura parte da quel lavoro e da quelle idee su cosa debba mostrare un analizzatore di traceroute.
+
+## Segnalazioni bug
+
+Per segnalare bug: [4lbis@linuxmail.com](mailto:4lbis@linuxmail.com)

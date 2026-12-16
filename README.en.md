@@ -38,6 +38,12 @@ Until now I had always built my tools from scratch, but I missed Pingnoo: on man
 * **Local networks or Wi-Fi:** latency or instability inside the network, before traffic even reaches the internet.
 * **Provider line (ISP):** congestion or variation along the first hops towards the outside network.
 * **Intermediate path or remote server:** slowdowns on specific nodes along the route or on the final destination.
+* **Active VPNs or encrypted tunnels:** traffic flows smoothly to the first node, but latency spikes or bandwidth drops when it enters the VPN server, or it stalls only on certain services because of MTU or VPN concentrator saturation.
+* **Switch, cables and network ports (including 100 Mbps links or loops):** a damaged cable, a faulty port or degraded negotiation on a switch can cause micro-loss or jitter between two devices on the same LAN, even when Wi-Fi or the external fibre look fine.
+* **Double NAT, firewall or overloaded home router:** the connection to the internet works intermittently, but latency grows right at the local router hop when there are too many simultaneous connections, NAT rules or a second router/modem in cascade.
+* **Wi-Fi roaming or radio interference:** while you move around the house or office, the device stays attached to a distant access point or a crowded channel: you immediately see latency spikes and packet loss on the wireless last mile before even reaching the gateway.
+* **Asymmetric routing or congested peering:** the outbound path to a server or cloud service looks fast, but the return goes through a different, congested path, or a single AS shows loss only towards specific destinations.
+* **Slow or unreachable DNS:** pages or apps take seconds to start even when the network connection has low latency, a sign that the bottleneck is name resolution and not packet transport.
 
 When I saw that the original project had stalled, I decided to pick it up again with a twofold goal: give it new features and a more modern interface. Since I was at it, with the help of AI I rewrote it entirely in **Rust** to aim for high performance, responsiveness and a code base that is simpler to maintain over time.
 
@@ -51,7 +57,7 @@ The five sections can be collapsed with a grey arrow to the right of the title, 
 
 <img src="docs/screenshots/menu.png" alt="command bar">
 
-*The command bar: on the left the name and the Host and Intervallo fields (Enter in either field starts the session), then 1 Start/Pause, 2 Mask (toggles host masking), 3 Export, 4 Settings, 5 the `Web: OFFLINE/ONLINE` button for the web dashboard, 6 the 3D Export (Archify) button, 7 the `written by reverseloop-dev` signature, 8 the current theme name and the sun/moon toggle. The status line runs under the bar.*
+*The command bar: on the left the name and the Host and Intervallo fields (Enter in either field starts the session), then 1 Start/Pause, 2 Mask (toggles host masking), 3 Export, 4 Settings, 5 the `Web: OFFLINE/ONLINE` button for the web dashboard, 6 the `Esporta grafici` button, 7 the `written by reverseloop-dev` signature, 8 the current theme name and the sun/moon toggle. The status line runs under the bar.*
 
 ### Session tabs
 
@@ -113,7 +119,7 @@ A click on the bar selects the hop.
 |---|---|
 | <img src="docs/screenshots/detail-wavy.png" alt="wavy detail line"> | <img src="docs/screenshots/detail-corners.png" alt="cornered detail line"> |
 
-*The same hop drawn two ways: 1 the legend above the chart, 2 the y axis in milliseconds, from 0 to the zoom's full scale (400/200/100 ms, default 200), 3 the x axis `◀ Secondi ▶` limited to the window, never below zero, 4 the red crosses of timeouts. The 400/200/100 ms zoom buttons and the mouse wheel change the scale, down to grids of 10 ms; the vertical grid has 10 constant rows and, under the chart, the line `1 quadratino = … ms/s` says how much one square is worth. The arrow points at the same spike, rounded in the wavy version and broken into straight segments in the cornered one. The style is picked from the Ondulata/Spigoli selector next to the detail line.*
+*The same hop drawn two ways: 1 the legend above the chart, 2 the y axis in milliseconds, from 0 to the zoom's full scale (1000/400/200/100 ms, default 100), 3 the x axis `◀ Secondi ▶` limited to the window, never below zero, 4 the red crosses of timeouts. The 1000/400/200/100 ms zoom buttons (1000 ms comes first) and the mouse wheel change the scale, down to grids of 10 ms; the vertical grid has 10 constant rows and, under the chart, the line `1 quadratino = … ms/s` says how much one square is worth. The arrow points at the same spike, rounded in the wavy version and broken into straight segments in the cornered one. The style is picked from the Ondulata/Spigoli selector next to the detail line.*
 
 <img src="docs/screenshots/detail-pair.png" alt="both detail line renderings side by side">
 
@@ -121,7 +127,7 @@ A click on the bar selects the hop.
 
 <img src="docs/screenshots/detail-zoom.png" alt="detail line zoom">
 
-*Zoom at 100 ms with the 400/200/100 buttons: 1 the vertical grid with a constant number of rows, 2 the x axis `◀ Secondi ▶`, 3 the red crosses of timeouts, 4 the line `1 quadratino = … ms/s`.*
+*Zoom at 100 ms (the default) with the 1000/400/200/100 buttons: the vertical grid with a constant number of rows, the x axis `◀ Secondi ▶`, the red crosses of timeouts and the line `1 quadratino = … ms/s`.*
 
 ### Gauges
 
@@ -183,11 +189,21 @@ Two rules combine: a list of user-supplied regular expressions and automatic det
 
 <img src="docs/screenshots/web.png" alt="web dashboard">
 
-*The `Web: OFFLINE/ONLINE` button next to Settings turns on the dashboard: it listens on all interfaces (`0.0.0.0:8080`, a free port if occupied), with no password, reachable at `http://<ip>:<port>`; it is meant for the LAN but stays exposed beyond it if the host has public IPs. 1 the hop table, 2 the round gauges in real time, 3 the detail line with the same controls as the app: 400/200/100 ms (default 200), Ondulata/Spigoli; at the bottom the strip of TTL cells. Caution: do not expose it to the internet unprotected, because anyone who can reach the port sees the session data.*
+*The `Web: OFFLINE/ONLINE` button next to Settings turns on the dashboard: it listens on all interfaces (`0.0.0.0:8080`, a free port if occupied), with no password, reachable at `http://<ip>:<port>`; it is meant for the LAN but stays exposed beyond it if the host has public IPs. 1 the hop table, 2 the round gauges in real time, 3 the detail line with the same controls as the app: 1000/400/200/100 ms (default 100), Ondulata/Spigoli; at the bottom the strip of TTL cells. The `Scarica HTML` link in the header downloads a snapshot of the current moment that looks like the dashboard and opens offline (no network), as a file named `pingnoo-snapshot-reverseloop_dev.html`: where the browser allows it asks where to save, otherwise it uses the browser download. Caution: do not expose it to the internet unprotected, because anyone who can reach the port sees the session data.*
 
-## 3D Export (Archify)
+<img src="docs/screenshots/web-offline.png" alt="offline HTML snapshot, print ready">
 
-The button next to Web generates an interactive HTML view of the route and opens it in the browser. Requires `node` and the Archify skill installed.
+*The HTML snapshot downloaded with `Scarica HTML`: white background and dark text, meant for printing on white paper; gauges, detail line, 1000/400/200/100 buttons (default 100) and table stay identical and readable.*
+
+## Chart export (PNG)
+
+<img src="docs/screenshots/esporta-grafici.png" alt="Esporta grafici window">
+
+*The Esporta grafici window: 1 the chart checkboxes (RTT lanes, jitter lanes, RTT bars, detail line, gauges, timeline), 2 the two time-range sliders, start and end, each with its UTC date and time, 3 the starting folder, 4 `Salva PNG`, which opens the save dialog to choose where to save and the file name (default `pingnoo-grafici-reverseloop_dev.png`).*
+
+<img src="docs/screenshots/export-png.png" alt="exported PNG, a single white file">
+
+*The exported PNG: a single `pingnoo-grafici-reverseloop_dev.png` file with all selected charts stacked vertically, the same time range on every chart, white background and dark text for printing on paper. Every chart carries the header `il mio host -> <target>` and the interval `dal <date and time> al <date and time> UTC`.*
 
 ## Command line
 
@@ -309,7 +325,8 @@ Each hop keeps 3600 samples, the timeline window is 600 seconds, and the lanes a
 
 ## Coming soon
 
-- Windows application
+- AppImage only: no native Windows application; on Windows use WSL. This choice keeps the focus on a single package so it is easier to keep up to date.
+- Likely Android port (APK).
 - Plugins
 - Map and GeoIP
 - Interface language: Italian and English, selectable in the settings
@@ -321,3 +338,7 @@ pingnoo-renew is released under the [GNU General Public License v3.0](LICENSE), 
 ## Credits
 
 This unofficial version starts from [pingnoo](https://github.com/nedrysoft/pingnoo) and is not affiliated with or endorsed by the original project. Thanks to Nedrysoft and Adrian Carpenter, who created and maintained pingnoo, and to everyone who contributed to it: the rewrite starts from that work and from those ideas about what a traceroute analyser should show.
+
+## Bug reports
+
+To report bugs: [4lbis@linuxmail.com](mailto:4lbis@linuxmail.com)
