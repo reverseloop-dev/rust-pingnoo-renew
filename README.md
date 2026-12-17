@@ -485,3 +485,7 @@ Questa versione non ufficiale nasce da [pingnoo](https://github.com/nedrysoft/pi
 Per segnalare bug: [4lbis@linuxmail.com](mailto:4lbis@linuxmail.com)
 
 Canale IRC: **#tuxlab.site** • **Libera.Chat**
+
+<p align="center">
+  <img src="docs/icon.png" alt="pingnoo-renew" width="180">
+</p>

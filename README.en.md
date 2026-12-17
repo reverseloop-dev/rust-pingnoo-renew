@@ -485,3 +485,7 @@ This unofficial version starts from [pingnoo](https://github.com/nedrysoft/pingn
 To report bugs: [4lbis@linuxmail.com](mailto:4lbis@linuxmail.com)
 
 IRC channel: **#tuxlab.site** • **Libera.Chat**
+
+<p align="center">
+  <img src="docs/icon.png" alt="pingnoo-renew" width="180">
+</p>
