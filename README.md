@@ -52,9 +52,11 @@ Spero che vi piaccia. Come sempre, se avete consigli, segnalazioni o correzioni,
 <p align="center">
   <picture>
     <source srcset="https://raw.githubusercontent.com/reverseloop-dev/rust-pingnoo-renew/main/docs/video/pingnoo-renew-demo.webp" type="image/webp">
-    <img src="docs/video/pingnoo-renew-demo.gif" alt="pingnoo-renew demo video (loop)" width="640">
+    <img src="docs/video/pingnoo-renew-demo.gif" alt="video demo pingnoo-renew (loop)" width="640">
   </picture>
 </p>
+
+*Un minuto di tour dell'app, in loop: finestra e temi, tabella degli hop, pannello Logstalgia, corsie RTT e jitter, barre, linea di dettaglio con zoom, gauge, sonde HTTP/DNS/MTU, esporta grafici, PNG e HTML offline, dashboard web, impostazioni e AppImage. Dove il browser supporta il WebP animato carica la versione leggera (5,0 MB); altrimenti la GIF (5,4 MB). La versione MP4 1280×720 25 fps è in [docs/video/pingnoo-renew-demo.mp4](docs/video/pingnoo-renew-demo.mp4).*
 
 ## La finestra, sezione per sezione
 
@@ -481,3 +483,5 @@ Questa versione non ufficiale nasce da [pingnoo](https://github.com/nedrysoft/pi
 ## Segnalazioni bug
 
 Per segnalare bug: [4lbis@linuxmail.com](mailto:4lbis@linuxmail.com)
+
+Canale IRC: **#tuxlab.site** • **Libera.Chat**
