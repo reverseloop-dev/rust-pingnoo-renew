@@ -145,6 +145,8 @@ impl Lang {
             "◀ Secondi ▶" => "◀ Seconds ▶",
             "Millisecondi" => "Milliseconds",
             "nessuno strumento clipboard disponibile" => "no clipboard tool available",
+            "Apri il repository GitHub" => "Open the GitHub repository",
+            "impossibile aprire il repository GitHub" => "could not open the GitHub repository",
             "Corsie RTT" => "RTT lanes",
             "Corsie jitter" => "Jitter lanes",
             "Barre RTT" => "RTT bars",

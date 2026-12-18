@@ -36,6 +36,13 @@ const TAB_FADE: Duration = Duration::from_millis(150);
 const VIEW_STEP_S: f64 = 300.0;
 /// Firma mostrata nell'angolo della barra dei comandi.
 pub const CREDIT: &str = "written by reverseloop-dev";
+/// Repository GitHub del progetto, aperto dal click sulla firma.
+pub const REPO_URL: &str = "https://github.com/reverseloop-dev/rust-pingnoo-renew";
+
+/// Etichetta della versione, derivata dal `Cargo.toml`.
+pub fn app_version_label() -> String {
+    format!("Ver. {}", env!("CARGO_PKG_VERSION"))
+}
 
 /// Raggio giallo sulla firma: una passata ogni ciclo, visibile solo durante la passata.
 const SIGNATURE_CYCLE_S: f32 = 4.0;
@@ -85,11 +92,11 @@ fn paint_credit_text(
     ui: &mut egui::Ui,
     galley: &std::sync::Arc<egui::Galley>,
     color: egui::Color32,
-) -> egui::Rect {
-    let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+) -> (egui::Rect, egui::Response) {
+    let (rect, response) = ui.allocate_exact_size(galley.size(), egui::Sense::click());
     ui.painter()
         .galley_with_override_text_color(rect.min, galley.clone(), color);
-    rect
+    (rect, response)
 }
 
 /// Una delle sezioni collassabili della finestra.
@@ -851,9 +858,9 @@ impl App {
             self.start_theme_anim();
         }
         ui.label(lang.tr(self.settings.theme.label()));
-        if icons::flag_button(
+        if icons::lang_button(
             ui,
-            Lang::En,
+            "ENG",
             lang == Lang::En,
             palette.accent,
             palette.border,
@@ -864,9 +871,9 @@ impl App {
             self.set_language(Lang::En);
             ui.ctx().request_repaint();
         }
-        if icons::flag_button(
+        if icons::lang_button(
             ui,
-            Lang::It,
+            "ITA",
             lang == Lang::It,
             palette.accent,
             palette.border,
@@ -888,7 +895,7 @@ impl App {
             egui::TextStyle::Body,
         );
         // Nel tema chiaro un fondo nero sembra un bordo: solo testo.
-        let text_rect = if credit_dark {
+        let (text_rect, credit_response) = if credit_dark {
             egui::Frame::new()
                 .fill(egui::Color32::BLACK)
                 .inner_margin(egui::Margin::symmetric(8, 4))
@@ -898,6 +905,13 @@ impl App {
         } else {
             paint_credit_text(ui, &galley, palette.muted)
         };
+        let credit_response = credit_response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(lang.tr("Apri il repository GitHub"));
+        if credit_response.clicked() && !open_url(REPO_URL) {
+            self.set_status(None, lang.tr("impossibile aprire il repository GitHub"));
+            ui.ctx().request_repaint();
+        }
         if shine_now {
             if let Some(band) = shine_band_rect(text_rect, shine_position(cycle)) {
                 // Stesso galley, stessa posizione: solo i pixel delle lettere
@@ -907,6 +921,11 @@ impl App {
                     .galley_with_override_text_color(text_rect.min, galley, shine_color);
             }
         }
+        ui.label(
+            egui::RichText::new(app_version_label())
+                .color(palette.muted)
+                .size(12.0),
+        );
     }
 
     /// Avvia o ferma la dashboard web LAN.
@@ -3237,6 +3256,34 @@ fn copy_report_to_clipboard(ctx: &egui::Context, text: &str, lang: Lang) -> Resu
     })
 }
 
+/// Prova ad aprire l'URL nel browser di sistema, senza bloccare la UI.
+fn open_url(url: &str) -> bool {
+    use std::process::{Command, Stdio};
+
+    let candidates: [(&str, &[&str]); 3] = [
+        ("xdg-open", &[]),
+        ("gio", &["open"]),
+        ("sensible-browser", &[]),
+    ];
+    for (program, args) in candidates {
+        if let Ok(mut child) = Command::new(program)
+            .args(args)
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            // Raccoglie il figlio in background per non lasciare zombie.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            return true;
+        }
+    }
+    false
+}
+
 /// Intestazione host del PNG esportato, nella lingua scelta.
 fn png_host_title(lang: Lang, host: &str) -> String {
     if lang.is_it() {
@@ -3684,6 +3731,39 @@ mod tests {
     #[test]
     fn credit_text_is_english_and_italic() {
         assert_eq!(CREDIT, "written by reverseloop-dev");
+    }
+
+    #[test]
+    fn version_label_uses_package_version() {
+        assert_eq!(
+            app_version_label(),
+            format!("Ver. {}", env!("CARGO_PKG_VERSION"))
+        );
+    }
+
+    #[test]
+    fn repo_url_points_to_github_repository() {
+        assert_eq!(
+            REPO_URL,
+            "https://github.com/reverseloop-dev/rust-pingnoo-renew"
+        );
+        assert!(REPO_URL.starts_with("https://github.com/"));
+    }
+
+    #[test]
+    fn repo_tooltip_and_open_error_are_translated() {
+        assert_eq!(
+            Lang::It.tr("Apri il repository GitHub"),
+            "Apri il repository GitHub"
+        );
+        assert_eq!(
+            Lang::En.tr("Apri il repository GitHub"),
+            "Open the GitHub repository"
+        );
+        assert_eq!(
+            Lang::En.tr("impossibile aprire il repository GitHub"),
+            "could not open the GitHub repository"
+        );
     }
 
     #[test]

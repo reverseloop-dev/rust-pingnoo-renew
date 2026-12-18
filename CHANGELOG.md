@@ -2,7 +2,8 @@
 
 ## Novità 0.3.0
 
-- Interfaccia bilingue italiano/inglese: due bandierine (italiana e inglese) accanto al pulsante tema in alto a destra; un clic cambia subito la lingua dell'app.
+- Interfaccia bilingue italiano/inglese: due pulsanti ITA e ENG accanto al pulsante tema in alto a destra; un clic cambia subito la lingua dell'app.
+- La firma `written by reverseloop-dev` è cliccabile e apre il repository GitHub; accanto compare la versione dell'app (`Ver. 0.3.0`), aggiornata automaticamente a ogni bump.
 - La lingua scelta viene salvata in `settings.json` (`lang`) e mantenuta alla chiusura; al primo avvio il default è italiano.
 - Tradotti in inglese barra dei comandi, schede, tabella degli hop, grafici e legende, gauge, linea di dettaglio, timeline, finestra Impostazioni, pannello Esporta, esportazione grafici PNG, dashboard web e messaggi di stato; in italiano tutto resta come prima.
 - AppImage ricompilata per la versione 0.3.0.
@@ -64,7 +65,8 @@
 
 ## What's new in 0.3.0
 
-- Bilingual Italian/English interface: Italian and English flags next to the theme button in the top-right corner; one click switches the app language immediately.
+- Bilingual Italian/English interface: ITA and ENG buttons next to the theme button in the top-right corner; one click switches the app language immediately.
+- The `written by reverseloop-dev` signature is clickable and opens the GitHub repository; the app version (`Ver. 0.3.0`) is shown next to it and follows every version bump.
 - The chosen language is saved in `settings.json` (`lang`) and kept across restarts; the first-run default is Italian.
 - English translations for the command bar, tabs, hop table, charts and legends, gauges, detail line, timeline, Settings dialog, Export panel, PNG chart export, web dashboard and status messages; Italian stays as before.
 - AppImage rebuilt for version 0.3.0.

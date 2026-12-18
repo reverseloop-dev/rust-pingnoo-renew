@@ -2,8 +2,6 @@
 
 use eframe::egui;
 
-use crate::i18n::Lang;
-
 /// Icone dell'interfaccia.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -100,74 +98,32 @@ pub fn paint(
     }
 }
 
-/// Bandiera della lingua disegnata nel rettangolo dato.
-pub fn paint_flag(painter: &egui::Painter, lang: Lang, rect: egui::Rect) {
-    match lang {
-        Lang::It => {
-            let w = rect.width() / 3.0;
-            let green = egui::Color32::from_rgb(0x00, 0x92, 0x46);
-            let white = egui::Color32::WHITE;
-            let red = egui::Color32::from_rgb(0xCE, 0x2B, 0x37);
-            for (i, color) in [green, white, red].into_iter().enumerate() {
-                let stripe = egui::Rect::from_min_size(
-                    egui::pos2(rect.left() + w * i as f32, rect.top()),
-                    egui::vec2(w + 0.5, rect.height()),
-                );
-                painter.rect_filled(stripe, 0.0, color);
-            }
-        }
-        Lang::En => {
-            let red = egui::Color32::from_rgb(0xCE, 0x11, 0x24);
-            painter.rect_filled(rect, 0.0, egui::Color32::WHITE);
-            let band_w = rect.width() * 0.2;
-            let band_h = rect.height() * 0.2;
-            painter.rect_filled(
-                egui::Rect::from_center_size(rect.center(), egui::vec2(band_w, rect.height())),
-                0.0,
-                red,
-            );
-            painter.rect_filled(
-                egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), band_h)),
-                0.0,
-                red,
-            );
-        }
-    }
-}
-
-/// Bottone con bandiera e tooltip; bordo accent se selezionato.
-pub fn flag_button(
+/// Pulsante compatto con sigla della lingua e tooltip; accent se selezionato.
+pub fn lang_button(
     ui: &mut egui::Ui,
-    lang: Lang,
+    text: &str,
     selected: bool,
     accent: egui::Color32,
     border: egui::Color32,
     tooltip: &str,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(26.0, 18.0), egui::Sense::click());
-    let painter = ui.painter();
-    let flag = rect.shrink(1.0);
-    paint_flag(painter, lang, flag);
-    if response.hovered() {
-        painter.rect_filled(
-            flag,
-            0.0,
-            ui.visuals().widgets.hovered.bg_fill.gamma_multiply(0.18),
-        );
-    }
-    let (width, color) = if selected {
-        (2.0, accent)
+    let color = if selected {
+        accent
     } else {
-        (1.0, border)
+        ui.visuals().text_color()
     };
-    painter.rect_stroke(
-        rect,
-        2.0,
-        egui::Stroke::new(width, color),
-        egui::StrokeKind::Inside,
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
-    response.on_hover_text(tooltip)
+    let mut button = egui::Button::new(egui::RichText::new(text).size(13.0).color(color))
+        .min_size(egui::vec2(36.0, 20.0));
+    if selected {
+        button = button
+            .fill(accent.gamma_multiply(0.18))
+            .stroke(egui::Stroke::new(1.5, accent));
+    } else {
+        button = button.stroke(egui::Stroke::new(1.0, border));
+    }
+    ui.add(button)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tooltip)
 }
 
 /// Bottone quadrato con sola icona e tooltip.
@@ -213,22 +169,14 @@ mod tests {
     }
 
     #[test]
-    fn both_flags_paint_without_panic() {
+    fn language_buttons_render_without_panic() {
         egui::__run_test_ui(|ui| {
-            let accent = egui::Color32::WHITE;
+            let accent = egui::Color32::from_rgb(0xE0, 0xB0, 0x30);
             let border = egui::Color32::GRAY;
-            let _ = flag_button(ui, Lang::It, true, accent, border, "Italiano");
-            let _ = flag_button(ui, Lang::En, false, accent, border, "English");
-            paint_flag(
-                ui.painter(),
-                Lang::It,
-                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(26.0, 18.0)),
-            );
-            paint_flag(
-                ui.painter(),
-                Lang::En,
-                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(26.0, 18.0)),
-            );
+            let it = lang_button(ui, "ITA", true, accent, border, "Italiano");
+            let en = lang_button(ui, "ENG", false, accent, border, "English");
+            assert!(it.rect.width() >= 36.0);
+            assert!(en.rect.width() >= 36.0);
         });
     }
 }

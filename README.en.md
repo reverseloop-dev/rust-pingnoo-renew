@@ -456,7 +456,7 @@ Each hop keeps 3600 samples, the timeline window is 600 seconds, and the lanes a
 - No plugins, no map, no GeoIP.
 - This rewrite is not a complete replacement for the original pingnoo.
 - The session file is not masked (see above).
-- Interface language: Italian and English, picked with the flags in the top-right corner; first run is Italian and the choice is kept.
+- Interface language: Italian and English, picked with the ITA and ENG buttons in the top-right corner; first run is Italian and the choice is kept.
 
 </details>
 

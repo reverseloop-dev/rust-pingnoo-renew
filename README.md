@@ -456,7 +456,7 @@ Ogni hop tiene 3600 campioni, la finestra della timeline è di 600 secondi e il 
 - Nessun plugin, nessuna mappa, nessun GeoIP.
 - La riscrittura non è una sostituzione completa del pingnoo originale.
 - Il file di sessione non è mascherato (vedi sopra).
-- Lingua dell'interfaccia: italiano e inglese, si sceglie con le bandierine in alto a destra; al primo avvio è italiano e la scelta resta salvata.
+- Lingua dell'interfaccia: italiano e inglese, si sceglie con i pulsanti ITA e ENG in alto a destra; al primo avvio è italiano e la scelta resta salvata.
 
 </details>
 
