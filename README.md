@@ -11,6 +11,11 @@
   <img src="https://img.shields.io/badge/AppImage-x86__64-8a2be2.svg" alt="AppImage x86_64">
 </p>
 
+<p align="center">
+  <a href="https://rustyard.store/apps/pingnoo-renew/"><img src="docs/rustyard.png" height="36" alt="Rustyard"></a><br>
+  <strong>pingnoo-renew si trova nel <a href="https://rustyard.store/apps/pingnoo-renew/">Software Center Rustyard</a></strong>: installala da lì per tenerla sempre aggiornata.
+</p>
+
 Modifiche e bug corretti: [CHANGELOG.md](CHANGELOG.md)
 
 **Italiano** · [English](README.en.md)
@@ -278,6 +283,11 @@ Un clic sulla barra seleziona l'hop.
 
 *La finestra resta aperta e si può correggere l'host.*
 
+<p align="center">
+  <a href="https://rustyard.store/apps/pingnoo-renew/"><img src="docs/rustyard.png" height="28" alt="Rustyard"></a><br>
+  <strong>pingnoo-renew si trova nel <a href="https://rustyard.store/apps/pingnoo-renew/">Software Center Rustyard</a></strong>: aggiornamenti automatici.
+</p>
+
 ## Mascherare gli host
 
 <img src="docs/screenshots/masking.png" alt="tabella con il mascheramento attivo">
@@ -491,3 +501,8 @@ Canale IRC: **#tuxlab.site** • **Libera.Chat**
 </p>
 
 Se il progetto ti è piaciuto, metti una stella su GitHub: [reverseloop-dev/rust-pingnoo-renew](https://github.com/reverseloop-dev/rust-pingnoo-renew).
+
+<p align="center">
+  <a href="https://rustyard.store/apps/pingnoo-renew/"><img src="docs/rustyard.png" height="40" alt="Rustyard"></a><br>
+  <strong>pingnoo-renew si trova nel <a href="https://rustyard.store/apps/pingnoo-renew/">Software Center Rustyard</a></strong>: tienila sempre aggiornata da lì.
+</p>
