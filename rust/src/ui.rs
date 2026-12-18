@@ -119,15 +119,17 @@ const HOST_GLOW_RADIUS: f32 = 6.0;
 /// Punti campionati uniformemente lungo il perimetro del campo Host.
 const HOST_GLOW_SAMPLES: usize = 120;
 /// Frazione del perimetro coperta dal tratto illuminato (almeno `HOST_GLOW_MIN_TRAIL`).
-const HOST_GLOW_TRAIL_FRACTION: f32 = 0.36;
-const HOST_GLOW_MIN_TRAIL: f32 = 80.0;
-/// Raggio del punto luminoso in testa al tratto.
-const HOST_GLOW_HEAD_RADIUS: f32 = 4.0;
+const HOST_GLOW_TRAIL_FRACTION: f32 = 0.20;
+const HOST_GLOW_MIN_TRAIL: f32 = 40.0;
+/// Raggi del punto luminoso in testa al tratto.
+const HOST_GLOW_HEAD_GLOW: f32 = 2.5;
+const HOST_GLOW_HEAD_MID: f32 = 1.6;
+const HOST_GLOW_HEAD_CORE: f32 = 0.9;
 /// Aloni e nucleo del bagliore sul campo Host, per tema.
 const HOST_GLOW_DARK_GLOW: egui::Color32 = egui::Color32::from_rgb(255, 184, 0);
-const HOST_GLOW_LIGHT_GLOW: egui::Color32 = egui::Color32::from_rgb(230, 120, 0);
+const HOST_GLOW_LIGHT_GLOW: egui::Color32 = egui::Color32::from_rgb(220, 115, 0);
 const HOST_GLOW_DARK_CORE: egui::Color32 = egui::Color32::from_rgb(255, 235, 110);
-const HOST_GLOW_LIGHT_CORE: egui::Color32 = egui::Color32::from_rgb(255, 180, 0);
+const HOST_GLOW_LIGHT_CORE: egui::Color32 = egui::Color32::from_rgb(245, 170, 0);
 
 #[derive(Clone, Copy)]
 struct HostGlowColors {
@@ -225,14 +227,14 @@ fn resample_closed(points: &[egui::Pos2], count: usize) -> Vec<egui::Pos2> {
     out
 }
 
-/// Lunghezza del tratto illuminato: ~36% del perimetro, almeno 80 px.
+/// Lunghezza del tratto illuminato: ~20% del perimetro, almeno 40 px.
 fn host_glow_trail_length(total: f32) -> f32 {
     if total <= 0.0 {
         return 0.0;
     }
     (total * HOST_GLOW_TRAIL_FRACTION)
         .max(HOST_GLOW_MIN_TRAIL)
-        .min(total * 0.6)
+        .min(total * 0.5)
 }
 
 /// Distanza all'indietro dalla testa lungo il giro (0 sulla testa, cresce dietro).
@@ -298,33 +300,23 @@ fn paint_host_glow(painter: &egui::Painter, rect: egui::Rect, phase: f32, colors
             continue;
         }
         let f = 1.0 - behind / trail;
-        let glow = f * f;
         painter.line_segment(
             [a, b],
-            egui::Stroke::new(15.0, with_alpha(colors.glow, glow * 0.45)),
+            egui::Stroke::new(5.5, with_alpha(colors.glow, f * 0.10)),
         );
         painter.line_segment(
             [a, b],
-            egui::Stroke::new(8.5, with_alpha(colors.mid, f * 0.9)),
+            egui::Stroke::new(2.8, with_alpha(colors.mid, f * 0.30)),
         );
-        painter.line_segment([a, b], egui::Stroke::new(3.6, with_alpha(colors.core, f)));
+        painter.line_segment(
+            [a, b],
+            egui::Stroke::new(1.2, with_alpha(colors.core, f * 0.60)),
+        );
     }
     if let Some(head_pos) = point_on_samples(&samples, head_dist, total) {
-        painter.circle_filled(
-            head_pos,
-            HOST_GLOW_HEAD_RADIUS * 1.7,
-            with_alpha(colors.glow, 0.45),
-        );
-        painter.circle_filled(
-            head_pos,
-            HOST_GLOW_HEAD_RADIUS * 1.25,
-            with_alpha(colors.mid, 0.95),
-        );
-        painter.circle_filled(
-            head_pos,
-            HOST_GLOW_HEAD_RADIUS * 0.75,
-            with_alpha(colors.core, 1.0),
-        );
+        painter.circle_filled(head_pos, HOST_GLOW_HEAD_GLOW, with_alpha(colors.glow, 0.10));
+        painter.circle_filled(head_pos, HOST_GLOW_HEAD_MID, with_alpha(colors.mid, 0.30));
+        painter.circle_filled(head_pos, HOST_GLOW_HEAD_CORE, with_alpha(colors.core, 0.60));
     }
 }
 
@@ -4772,12 +4764,12 @@ mod tests {
         let trail = host_glow_trail_length(total);
         assert!(trail > total * 0.1, "trail={trail} total={total}");
         assert!(
-            (0.30..=0.40).contains(&(trail / total)),
+            (0.18..=0.24).contains(&(trail / total)),
             "frazione={}",
             trail / total
         );
         assert_eq!(host_glow_trail_length(0.0), 0.0);
-        assert!((host_glow_trail_length(100.0) - 60.0).abs() < 1e-4);
+        assert!((host_glow_trail_length(100.0) - 40.0).abs() < 1e-4);
         assert!(behind_distance(10.0, 10.0, 100.0).abs() < 1e-5);
         assert!((behind_distance(10.0, 20.0, 100.0) - 90.0).abs() < 1e-5);
         assert!((behind_distance(20.0, 10.0, 100.0) - 10.0).abs() < 1e-5);
