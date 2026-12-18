@@ -489,3 +489,5 @@ Canale IRC: **#tuxlab.site** • **Libera.Chat**
 <p align="center">
   <img src="docs/icon.png" alt="pingnoo-renew" width="180">
 </p>
+
+Se il progetto ti è piaciuto, metti una stella su GitHub: [reverseloop-dev/rust-pingnoo-renew](https://github.com/reverseloop-dev/rust-pingnoo-renew).
