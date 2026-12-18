@@ -38,6 +38,21 @@ const VIEW_STEP_S: f64 = 300.0;
 pub const CREDIT: &str = "written by reverseloop-dev";
 /// Repository GitHub del progetto, aperto dal click sulla firma.
 pub const REPO_URL: &str = "https://github.com/reverseloop-dev/rust-pingnoo-renew";
+/// README italiano del repository.
+pub const REPO_URL_IT: &str =
+    "https://github.com/reverseloop-dev/rust-pingnoo-renew/blob/main/README.md";
+/// README inglese del repository.
+pub const REPO_URL_EN: &str =
+    "https://github.com/reverseloop-dev/rust-pingnoo-renew/blob/main/README.en.md";
+
+/// README del repository nella lingua dell'interfaccia.
+pub fn repo_readme_url(lang: Lang) -> &'static str {
+    if lang.is_it() {
+        REPO_URL_IT
+    } else {
+        REPO_URL_EN
+    }
+}
 
 /// Etichetta della versione, derivata dal `Cargo.toml`.
 pub fn app_version_label() -> String {
@@ -97,6 +112,220 @@ fn paint_credit_text(
     ui.painter()
         .galley_with_override_text_color(rect.min, galley.clone(), color);
     (rect, response)
+}
+
+/// Raggio del contorno arrotondato del campo Host.
+const HOST_GLOW_RADIUS: f32 = 6.0;
+/// Punti campionati uniformemente lungo il perimetro del campo Host.
+const HOST_GLOW_SAMPLES: usize = 120;
+/// Frazione del perimetro coperta dal tratto illuminato (almeno `HOST_GLOW_MIN_TRAIL`).
+const HOST_GLOW_TRAIL_FRACTION: f32 = 0.36;
+const HOST_GLOW_MIN_TRAIL: f32 = 80.0;
+/// Raggio del punto luminoso in testa al tratto.
+const HOST_GLOW_HEAD_RADIUS: f32 = 4.0;
+/// Aloni e nucleo del bagliore sul campo Host, per tema.
+const HOST_GLOW_DARK_GLOW: egui::Color32 = egui::Color32::from_rgb(255, 184, 0);
+const HOST_GLOW_LIGHT_GLOW: egui::Color32 = egui::Color32::from_rgb(230, 120, 0);
+const HOST_GLOW_DARK_CORE: egui::Color32 = egui::Color32::from_rgb(255, 235, 110);
+const HOST_GLOW_LIGHT_CORE: egui::Color32 = egui::Color32::from_rgb(255, 180, 0);
+
+#[derive(Clone, Copy)]
+struct HostGlowColors {
+    glow: egui::Color32,
+    mid: egui::Color32,
+    core: egui::Color32,
+}
+
+fn host_glow_colors(theme: Theme, shine: egui::Color32) -> HostGlowColors {
+    match theme {
+        Theme::Dark => HostGlowColors {
+            glow: HOST_GLOW_DARK_GLOW,
+            mid: shine,
+            core: HOST_GLOW_DARK_CORE,
+        },
+        Theme::Yellow => HostGlowColors {
+            glow: HOST_GLOW_LIGHT_GLOW,
+            mid: shine,
+            core: HOST_GLOW_LIGHT_CORE,
+        },
+    }
+}
+
+/// Fase 0..1 della passata sul campo Host: stesso ciclo della firma.
+fn host_glow_phase(elapsed: Duration) -> f32 {
+    shine_position(elapsed.as_secs_f32() % SIGNATURE_CYCLE_S)
+}
+
+/// Vertici del contorno di un rettangolo arrotondato, in senso orario.
+fn rounded_rect_outline(rect: egui::Rect, radius: f32) -> Vec<egui::Pos2> {
+    const CORNER_STEPS: usize = 8;
+    let r = radius.clamp(0.0, rect.width().min(rect.height()) * 0.5);
+    let corners = [
+        (
+            rect.right() - r,
+            rect.top() + r,
+            -std::f32::consts::FRAC_PI_2,
+        ),
+        (rect.right() - r, rect.bottom() - r, 0.0),
+        (
+            rect.left() + r,
+            rect.bottom() - r,
+            std::f32::consts::FRAC_PI_2,
+        ),
+        (rect.left() + r, rect.top() + r, std::f32::consts::PI),
+    ];
+    let mut points = Vec::with_capacity(4 * (CORNER_STEPS + 1));
+    for (cx, cy, start) in corners {
+        for step in 0..=CORNER_STEPS {
+            let a = start + std::f32::consts::FRAC_PI_2 * step as f32 / CORNER_STEPS as f32;
+            points.push(egui::pos2(cx + r * a.cos(), cy + r * a.sin()));
+        }
+    }
+    points
+}
+
+/// Lunghezze cumulate del contorno chiuso: l'ultimo valore è il perimetro.
+fn cumulative_lengths(points: &[egui::Pos2]) -> Vec<f32> {
+    let mut out = Vec::with_capacity(points.len() + 1);
+    out.push(0.0);
+    for (i, point) in points.iter().enumerate() {
+        let next = points[(i + 1) % points.len()];
+        out.push(out[i] + point.distance(next));
+    }
+    out
+}
+
+/// Ricampiona un contorno chiuso a passo d'arco uniforme.
+fn resample_closed(points: &[egui::Pos2], count: usize) -> Vec<egui::Pos2> {
+    if points.is_empty() || count == 0 {
+        return Vec::new();
+    }
+    let cum = cumulative_lengths(points);
+    let total = *cum.last().unwrap_or(&0.0);
+    if total <= f32::EPSILON {
+        return vec![points[0]; count];
+    }
+    let mut out = Vec::with_capacity(count);
+    let mut seg = 0usize;
+    for k in 0..count {
+        let target = total * k as f32 / count as f32;
+        while seg + 1 < points.len() && cum[seg + 1] <= target {
+            seg += 1;
+        }
+        let len = cum[seg + 1] - cum[seg];
+        let f = if len > f32::EPSILON {
+            (target - cum[seg]) / len
+        } else {
+            0.0
+        };
+        let a = points[seg];
+        let b = points[(seg + 1) % points.len()];
+        out.push(egui::pos2(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f));
+    }
+    out
+}
+
+/// Lunghezza del tratto illuminato: ~36% del perimetro, almeno 80 px.
+fn host_glow_trail_length(total: f32) -> f32 {
+    if total <= 0.0 {
+        return 0.0;
+    }
+    (total * HOST_GLOW_TRAIL_FRACTION)
+        .max(HOST_GLOW_MIN_TRAIL)
+        .min(total * 0.6)
+}
+
+/// Distanza all'indietro dalla testa lungo il giro (0 sulla testa, cresce dietro).
+fn behind_distance(head: f32, sample: f32, total: f32) -> f32 {
+    if total <= 0.0 {
+        return 0.0;
+    }
+    let d = (head - sample) % total;
+    if d < 0.0 {
+        d + total
+    } else {
+        d
+    }
+}
+
+/// Punto sul giro a distanza `dist` dal campione 0, interpolato fra i campioni.
+fn point_on_samples(samples: &[egui::Pos2], dist: f32, total: f32) -> Option<egui::Pos2> {
+    if samples.is_empty() || total <= 0.0 {
+        return None;
+    }
+    let t = (dist.rem_euclid(total) / total) * samples.len() as f32;
+    let i = (t.floor() as usize) % samples.len();
+    let f = t - t.floor();
+    let a = samples[i];
+    let b = samples[(i + 1) % samples.len()];
+    Some(egui::pos2(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f))
+}
+
+/// Banda gialla periodica lungo il bordo del campo Host, sincronizzata con la firma.
+fn paint_host_glow(painter: &egui::Painter, rect: egui::Rect, phase: f32, colors: HostGlowColors) {
+    let outline = rounded_rect_outline(rect.expand(2.0), HOST_GLOW_RADIUS);
+    let samples = resample_closed(&outline, HOST_GLOW_SAMPLES);
+    if samples.len() < 2 {
+        return;
+    }
+    let cum = cumulative_lengths(&outline);
+    let total = *cum.last().unwrap_or(&0.0);
+    if total <= f32::EPSILON {
+        return;
+    }
+    let t = if phase.is_finite() {
+        phase.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let trail = host_glow_trail_length(total);
+    let head_dist = t * total;
+    let step = total / samples.len() as f32;
+    let with_alpha = |c: egui::Color32, a: f32| {
+        egui::Color32::from_rgba_unmultiplied(
+            c.r(),
+            c.g(),
+            c.b(),
+            (a.clamp(0.0, 1.0) * 255.0).round() as u8,
+        )
+    };
+    for i in 0..samples.len() {
+        let a = samples[i];
+        let b = samples[(i + 1) % samples.len()];
+        let mid = (i as f32 + 0.5) * step;
+        let behind = behind_distance(head_dist, mid, total);
+        if behind >= trail {
+            continue;
+        }
+        let f = 1.0 - behind / trail;
+        let glow = f * f;
+        painter.line_segment(
+            [a, b],
+            egui::Stroke::new(15.0, with_alpha(colors.glow, glow * 0.45)),
+        );
+        painter.line_segment(
+            [a, b],
+            egui::Stroke::new(8.5, with_alpha(colors.mid, f * 0.9)),
+        );
+        painter.line_segment([a, b], egui::Stroke::new(3.6, with_alpha(colors.core, f)));
+    }
+    if let Some(head_pos) = point_on_samples(&samples, head_dist, total) {
+        painter.circle_filled(
+            head_pos,
+            HOST_GLOW_HEAD_RADIUS * 1.7,
+            with_alpha(colors.glow, 0.45),
+        );
+        painter.circle_filled(
+            head_pos,
+            HOST_GLOW_HEAD_RADIUS * 1.25,
+            with_alpha(colors.mid, 0.95),
+        );
+        painter.circle_filled(
+            head_pos,
+            HOST_GLOW_HEAD_RADIUS * 0.75,
+            with_alpha(colors.core, 1.0),
+        );
+    }
 }
 
 /// Una delle sezioni collassabili della finestra.
@@ -267,6 +496,8 @@ pub struct App {
     pub export_path: String,
     pub save_path: String,
     pub opened: Option<Instant>,
+    /// Il campo Host pulito all'avvio suggerisce dove scrivere finché non lo si modifica.
+    pub host_glow_active: bool,
     pub autostart: bool,
     pub exit_after: Option<Duration>,
     /// Fine finestra bloccata indietro di N secondi: usato dagli screenshot.
@@ -395,6 +626,7 @@ impl App {
             export_path: default_path("pingnoo-export.csv"),
             save_path: default_path("pingnoo-session.json"),
             opened: None,
+            host_glow_active: false,
             autostart: options.autostart,
             exit_after: options.exit_after,
             timeline_back: options.timeline_back,
@@ -440,6 +672,7 @@ impl App {
         first.dns_probe = app.settings.dns_probe;
         first.set_alert_threshold(app.settings.alert_loss_pct);
         let host = first.host.clone();
+        app.host_glow_active = host.is_empty();
         app.sessions.push(first);
         // `--sessions n`: le schede in più puntano allo stesso host.
         for _ in 1..options.sessions.max(1) {
@@ -908,7 +1141,7 @@ impl App {
         let credit_response = credit_response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(lang.tr("Apri il repository GitHub"));
-        if credit_response.clicked() && !open_url(REPO_URL) {
+        if credit_response.clicked() && !open_url(repo_readme_url(lang)) {
             self.set_status(None, lang.tr("impossibile aprire il repository GitHub"));
             ui.ctx().request_repaint();
         }
@@ -960,6 +1193,13 @@ impl App {
         }
     }
 
+    /// Spegne per sempre il bagliore del campo Host alla prima modifica o host pieno.
+    fn update_host_glow(&mut self, edited: bool) {
+        if edited || !self.session().host.is_empty() {
+            self.host_glow_active = false;
+        }
+    }
+
     fn command_bar(&mut self, ui: &mut egui::Ui, opened: Instant) {
         let palette = self.palette;
         let lang = self.settings.lang;
@@ -969,7 +1209,8 @@ impl App {
         } else {
             SIGNATURE_SHINE_LIGHT
         };
-        let cycle = opened.elapsed().as_secs_f32() % SIGNATURE_CYCLE_S;
+        let elapsed = opened.elapsed();
+        let cycle = elapsed.as_secs_f32() % SIGNATURE_CYCLE_S;
         let shine_now = shine_visible(cycle);
         if shine_now {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
@@ -986,6 +1227,15 @@ impl App {
                     .desired_width(200.0)
                     .hint_text(lang.tr("dominio o IP, es. google.it")),
             );
+            self.update_host_glow(host_response.changed());
+            if self.host_glow_active && shine_now {
+                paint_host_glow(
+                    ui.painter(),
+                    host_response.rect,
+                    host_glow_phase(elapsed),
+                    host_glow_colors(self.settings.theme, shine_color),
+                );
+            }
             ui.label(lang.tr("Intervallo"));
             let interval_response = ui.add(
                 egui::TextEdit::singleline(&mut self.session_mut().interval).desired_width(60.0),
@@ -3751,6 +4001,16 @@ mod tests {
     }
 
     #[test]
+    fn repo_readme_url_follows_language() {
+        assert_eq!(repo_readme_url(Lang::It), REPO_URL_IT);
+        assert_eq!(repo_readme_url(Lang::En), REPO_URL_EN);
+        assert!(REPO_URL_IT.ends_with("/README.md"));
+        assert!(REPO_URL_EN.ends_with("/README.en.md"));
+        assert!(REPO_URL_IT.starts_with(REPO_URL));
+        assert!(REPO_URL_EN.starts_with(REPO_URL));
+    }
+
+    #[test]
     fn repo_tooltip_and_open_error_are_translated() {
         assert_eq!(
             Lang::It.tr("Apri il repository GitHub"),
@@ -4459,6 +4719,123 @@ mod tests {
         assert!(!shine_visible(SIGNATURE_CYCLE_S - 0.01));
         assert!(!shine_visible(-0.1));
         assert!(!shine_visible(f32::NAN));
+    }
+
+    #[test]
+    fn host_glow_phase_follows_signature_sweep() {
+        assert_eq!(host_glow_phase(Duration::ZERO), 0.0);
+        let mid = host_glow_phase(Duration::from_secs_f32(SIGNATURE_SWEEP_S * 0.5));
+        assert!((mid - 0.5).abs() < 1e-5, "mid={mid}");
+        let after = SIGNATURE_SWEEP_S + 0.1;
+        assert_eq!(host_glow_phase(Duration::from_secs_f32(after)), 1.0);
+        assert!(!shine_visible(after % SIGNATURE_CYCLE_S));
+        assert_eq!(
+            host_glow_phase(Duration::from_secs_f32(SIGNATURE_CYCLE_S)),
+            0.0
+        );
+        let next = host_glow_phase(Duration::from_secs_f32(
+            SIGNATURE_CYCLE_S + SIGNATURE_SWEEP_S * 0.5,
+        ));
+        assert!(next.is_finite());
+        assert!((next - 0.5).abs() < 0.01, "next={next}");
+    }
+
+    #[test]
+    fn host_glow_outline_is_closed_and_monotonic() {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 24.0));
+        let outline = rounded_rect_outline(rect, HOST_GLOW_RADIUS);
+        assert!(outline.len() >= 12);
+        let cum = cumulative_lengths(&outline);
+        assert_eq!(cum.len(), outline.len() + 1);
+        assert_eq!(cum[0], 0.0);
+        for pair in cum.windows(2) {
+            assert!(pair[1] >= pair[0]);
+            assert!(pair[1].is_finite());
+        }
+        let total = *cum.last().unwrap();
+        let expected = 2.0 * 200.0 + 2.0 * 24.0 - 8.0 * HOST_GLOW_RADIUS
+            + 2.0 * std::f32::consts::PI * HOST_GLOW_RADIUS;
+        assert!((total - expected).abs() < 1.0, "total={total}");
+        let samples = resample_closed(&outline, HOST_GLOW_SAMPLES);
+        assert_eq!(samples.len(), HOST_GLOW_SAMPLES);
+        for p in samples {
+            assert!(p.x >= rect.left() - 0.01 && p.x <= rect.right() + 0.01);
+            assert!(p.y >= rect.top() - 0.01 && p.y <= rect.bottom() + 0.01);
+        }
+    }
+
+    #[test]
+    fn host_glow_trail_covers_a_visible_arc() {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 24.0));
+        let outline = rounded_rect_outline(rect.expand(2.0), HOST_GLOW_RADIUS);
+        let total = *cumulative_lengths(&outline).last().unwrap();
+        let trail = host_glow_trail_length(total);
+        assert!(trail > total * 0.1, "trail={trail} total={total}");
+        assert!(
+            (0.30..=0.40).contains(&(trail / total)),
+            "frazione={}",
+            trail / total
+        );
+        assert_eq!(host_glow_trail_length(0.0), 0.0);
+        assert!((host_glow_trail_length(100.0) - 60.0).abs() < 1e-4);
+        assert!(behind_distance(10.0, 10.0, 100.0).abs() < 1e-5);
+        assert!((behind_distance(10.0, 20.0, 100.0) - 90.0).abs() < 1e-5);
+        assert!((behind_distance(20.0, 10.0, 100.0) - 10.0).abs() < 1e-5);
+        assert_eq!(behind_distance(0.0, 0.0, 0.0), 0.0);
+        let samples = resample_closed(&outline, HOST_GLOW_SAMPLES);
+        assert!(point_on_samples(&samples, 0.0, total).is_some());
+        assert!(point_on_samples(&samples, total * 0.5, total).is_some());
+        assert!(point_on_samples(&samples, 0.0, 0.0).is_none());
+        assert!(point_on_samples(&[], 0.0, 1.0).is_none());
+    }
+
+    #[test]
+    fn host_glow_paints_in_both_themes_without_panic() {
+        for (theme, shine) in [
+            (Theme::Dark, SIGNATURE_SHINE_DARK),
+            (Theme::Yellow, SIGNATURE_SHINE_LIGHT),
+        ] {
+            let colors = host_glow_colors(theme, shine);
+            egui::__run_test_ui(|ui| {
+                let rect =
+                    egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(200.0, 24.0));
+                for phase in [0.0, 0.25, 0.5, 0.75, 1.0, f32::NAN, -1.0, 2.0] {
+                    paint_host_glow(ui.painter(), rect, phase, colors);
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn host_glow_active_only_for_empty_initial_host_until_edit() {
+        let mut app = App::new(options());
+        assert!(app.host_glow_active);
+        app.update_host_glow(false);
+        assert!(app.host_glow_active, "senza modifiche resta attivo");
+        app.sessions[0].host = "example.com".into();
+        app.update_host_glow(false);
+        assert!(!app.host_glow_active, "host non vuoto spegne il bagliore");
+        app.sessions[0].host.clear();
+        app.update_host_glow(false);
+        assert!(!app.host_glow_active, "svuotato non riattiva");
+
+        let mut edited = App::new(options());
+        edited.update_host_glow(true);
+        assert!(!edited.host_glow_active, "prima modifica spegne");
+        edited.sessions[0].host.clear();
+        edited.update_host_glow(false);
+        assert!(!edited.host_glow_active, "la modifica resta definitiva");
+
+        let prefilled = App::new(Options {
+            host: Some("example.com".into()),
+            ..options()
+        });
+        assert!(!prefilled.host_glow_active);
+        let empty_prefill = App::new(Options {
+            host: Some(String::new()),
+            ..options()
+        });
+        assert!(empty_prefill.host_glow_active);
     }
 
     #[test]
