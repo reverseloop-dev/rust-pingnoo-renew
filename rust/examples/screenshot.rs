@@ -72,6 +72,7 @@ fn snapshot_html(path: &PathBuf) -> Result<(), String> {
         interval: "1s".into(),
         status: "attivo".into(),
         theme: "dark",
+        lang: pingnoo_renew::i18n::Lang::It,
         hops: vec![
             HopRow {
                 ttl: 1,

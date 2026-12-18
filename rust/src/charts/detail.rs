@@ -5,6 +5,7 @@ use egui_plot::{Axis, AxisHints, Line, MarkerShape, Plot, Points};
 
 use std::collections::VecDeque;
 
+use crate::i18n::Lang;
 use crate::model::{HopData, Sample};
 use crate::theme::Palette;
 
@@ -86,18 +87,32 @@ fn resolved_step(lo: f64, hi: f64, step: f64) -> f64 {
 
 /// «1 quadratino = N ms» dal passo verticale.
 pub fn y_grid_label(lo: f64, hi: f64, step: f64) -> String {
-    format!(
-        "1 quadratino = {} ms",
-        grid_value(resolved_step(lo, hi, step))
-    )
+    y_grid_label_lang(lo, hi, step, Lang::It)
+}
+
+/// Come [`y_grid_label`], nella lingua indicata.
+pub fn y_grid_label_lang(lo: f64, hi: f64, step: f64, lang: Lang) -> String {
+    let value = grid_value(resolved_step(lo, hi, step));
+    if lang.is_it() {
+        format!("1 quadratino = {value} ms")
+    } else {
+        format!("1 grid square = {value} ms")
+    }
 }
 
 /// «1 quadratino = M s» dal passo orizzontale.
 pub fn x_grid_label(lo: f64, hi: f64, step: f64) -> String {
-    format!(
-        "1 quadratino = {} s",
-        grid_value(resolved_step(lo, hi, step))
-    )
+    x_grid_label_lang(lo, hi, step, Lang::It)
+}
+
+/// Come [`x_grid_label`], nella lingua indicata.
+pub fn x_grid_label_lang(lo: f64, hi: f64, step: f64, lang: Lang) -> String {
+    let value = grid_value(resolved_step(lo, hi, step));
+    if lang.is_it() {
+        format!("1 quadratino = {value} s")
+    } else {
+        format!("1 grid square = {value} s")
+    }
 }
 
 /// Passo in base 10 (potenza di dieci) ricavato dai limiti.
@@ -382,8 +397,9 @@ pub fn draw(
     palette: &Palette,
     height: f32,
     cache: &mut DetailCache,
+    lang: Lang,
 ) {
-    draw_with_extras(ui, hop, view, mode, palette, height, cache, &[]);
+    draw_with_extras(ui, hop, view, mode, palette, height, cache, &[], lang);
 }
 
 /// Come [`draw`], con in più le linee delle sonde extra.
@@ -397,6 +413,7 @@ pub fn draw_with_extras(
     height: f32,
     cache: &mut DetailCache,
     extras: &[ExtraSeries],
+    lang: Lang,
 ) {
     cache.update(hop, view, mode);
     let zoom = clamp_zoom_level(i32::from(cache.zoom_level));
@@ -411,7 +428,7 @@ pub fn draw_with_extras(
     let label_font = egui::FontId::proportional(14.0);
     let x_axis = AxisHints::new(Axis::X)
         .label(
-            egui::RichText::new(X_AXIS_LABEL)
+            egui::RichText::new(lang.tr(X_AXIS_LABEL))
                 .monospace()
                 .size(15.0)
                 .strong(),
@@ -419,7 +436,11 @@ pub fn draw_with_extras(
         .tick_label_font(label_font.clone())
         .tick_label_color(palette.text);
     let y_axis = AxisHints::new(Axis::Y)
-        .label(egui::RichText::new("Millisecondi").size(15.0).strong())
+        .label(
+            egui::RichText::new(lang.tr("Millisecondi"))
+                .size(15.0)
+                .strong(),
+        )
         .tick_label_font(label_font)
         .tick_label_color(palette.text)
         .label_spacing(egui::Rangef::new(10.0, 14.0))
@@ -483,8 +504,8 @@ pub fn draw_with_extras(
     let (xlo, xhi) = (*xr.start(), *xr.end());
     let scale = format!(
         "{} · {}",
-        y_grid_label(0.0, y_max, y_step),
-        x_grid_label(xlo, xhi, nice_step(xhi - xlo))
+        y_grid_label_lang(0.0, y_max, y_step, lang),
+        x_grid_label_lang(xlo, xhi, nice_step(xhi - xlo), lang)
     );
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), FOOTER_H),
@@ -707,10 +728,19 @@ mod tests {
     #[test]
     fn extra_points_filters_view_drops_none_and_converts_to_ms() {
         let mut samples = VecDeque::new();
-        samples.push_back(Sample { t: 0.5, rtt: Some(0.010) });
+        samples.push_back(Sample {
+            t: 0.5,
+            rtt: Some(0.010),
+        });
         samples.push_back(Sample { t: 1.0, rtt: None });
-        samples.push_back(Sample { t: 2.0, rtt: Some(0.050) });
-        samples.push_back(Sample { t: 5.0, rtt: Some(0.020) });
+        samples.push_back(Sample {
+            t: 2.0,
+            rtt: Some(0.050),
+        });
+        samples.push_back(Sample {
+            t: 5.0,
+            rtt: Some(0.020),
+        });
         let pts = extra_points(&samples, (1.0, 4.0));
         assert_eq!(pts, vec![[2.0, 50.0]]);
     }

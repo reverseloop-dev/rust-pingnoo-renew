@@ -9,19 +9,31 @@ use crate::settings::Settings;
 /// Report leggibile: intestazione, una riga per hop, avviso se la loss supera la soglia.
 pub fn text_report(session: &Session, masker: &Masker, settings: &Settings) -> String {
     let (start, end) = session.range().unwrap_or((0.0, 0.0));
-    let mut out = format!(
-        "Sessione: {}\nIntervallo: {}\nDurata: {:.1} s\n",
-        masker.mask(&session.host),
-        session.interval,
-        end - start
-    );
+    let it = session.lang.is_it();
+    let mut out = if it {
+        format!(
+            "Sessione: {}\nIntervallo: {}\nDurata: {:.1} s\n",
+            masker.mask(&session.host),
+            session.interval,
+            end - start
+        )
+    } else {
+        format!(
+            "Session: {}\nInterval: {}\nDuration: {:.1} s\n",
+            masker.mask(&session.host),
+            session.interval,
+            end - start
+        )
+    };
     for hop in &session.hops {
         let hostname = hop
             .hostname
             .as_deref()
             .map_or_else(String::new, |n| masker.mask(n));
+        let last_label = if it { "ultimo" } else { "last" };
+        let avg_label = if it { "medio" } else { "avg" };
         out.push_str(&format!(
-            "ttl={}  {}  {}  loss {}  ultimo {} ms  min {} ms  medio {} ms  max {} ms  jitter {} ms\n",
+            "ttl={}  {}  {}  loss {}  {last_label} {} ms  min {} ms  {avg_label} {} ms  max {} ms  jitter {} ms\n",
             hop.ttl,
             masker.mask_addr(hop.addr),
             dash(hostname),
@@ -35,11 +47,19 @@ pub fn text_report(session: &Session, masker: &Masker, settings: &Settings) -> S
     }
     if session.alert {
         let loss = session.target().map_or(-1.0, |h| h.packet_loss());
-        out.push_str(&format!(
-            "ALLARME: loss {} oltre la soglia {}%\n",
-            dash(percent(loss)),
-            settings.alert_loss_pct
-        ));
+        if it {
+            out.push_str(&format!(
+                "ALLARME: loss {} oltre la soglia {}%\n",
+                dash(percent(loss)),
+                settings.alert_loss_pct
+            ));
+        } else {
+            out.push_str(&format!(
+                "ALERT: loss {} above threshold {}%\n",
+                dash(percent(loss)),
+                settings.alert_loss_pct
+            ));
+        }
     }
     out
 }
@@ -150,6 +170,23 @@ mod tests {
         assert!(report.contains("***"), "{report}");
         assert!(!report.contains("8.8.8.8"), "{report}");
         assert!(report.contains("loss"), "{report}");
+    }
+
+    #[test]
+    fn text_report_follows_english_language() {
+        let mut s = session();
+        s.alert = true;
+        s.set_lang(crate::i18n::Lang::En);
+        let report = text_report(&s, &masker(), &Settings::default());
+        assert!(report.starts_with("Session: "), "{report}");
+        assert!(report.contains("\nInterval: "), "{report}");
+        assert!(report.contains("\nDuration: "), "{report}");
+        assert!(report.contains(" last "), "{report}");
+        assert!(report.contains(" avg "), "{report}");
+        assert!(report.contains("ALERT:"), "{report}");
+        assert!(report.contains("above threshold"), "{report}");
+        assert!(!report.contains("Sessione:"), "{report}");
+        assert!(!report.contains("ALLARME"), "{report}");
     }
 
     #[test]

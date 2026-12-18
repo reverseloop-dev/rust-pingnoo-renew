@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Stroke, Vec2};
 
+use crate::i18n::Lang;
 use crate::model::HopData;
 use crate::theme::Palette;
 
@@ -90,6 +91,18 @@ impl Path3d {
         th: &Thresholds,
         labels: &[String],
     ) {
+        self.draw_lang(ui, hops, palette, th, labels, Lang::It);
+    }
+
+    pub fn draw_lang(
+        &mut self,
+        ui: &mut egui::Ui,
+        hops: &[HopData],
+        palette: &Palette,
+        th: &Thresholds,
+        labels: &[String],
+        lang: Lang,
+    ) {
         let width = ui.available_width().max(1.0);
         let height = (width * 0.32).clamp(180.0, 280.0);
         let (rect, response) =
@@ -115,7 +128,7 @@ impl Path3d {
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "Nessun dato",
+                lang.tr("Nessun dato"),
                 FontId::proportional(15.0),
                 palette.muted,
             );

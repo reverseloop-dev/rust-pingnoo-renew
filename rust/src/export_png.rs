@@ -1,5 +1,6 @@
 //! PNG chart export helpers: chart selection, UTC timestamps and windowed stats.
 
+use crate::i18n::Lang;
 use crate::model::HopData;
 use eframe::egui;
 
@@ -24,13 +25,17 @@ impl ChartKind {
     ];
 
     pub fn label(self) -> &'static str {
+        self.label_for(Lang::It)
+    }
+
+    pub fn label_for(self, lang: Lang) -> &'static str {
         match self {
-            ChartKind::Rtt => "Corsie RTT",
-            ChartKind::Jitter => "Corsie jitter",
-            ChartKind::Bars => "Barre RTT",
-            ChartKind::Detail => "Linea di dettaglio",
-            ChartKind::Gauges => "Gauge",
-            ChartKind::Timeline => "Timeline",
+            ChartKind::Rtt => lang.tr("Corsie RTT"),
+            ChartKind::Jitter => lang.tr("Corsie jitter"),
+            ChartKind::Bars => lang.tr("Barre RTT"),
+            ChartKind::Detail => lang.tr("Linea di dettaglio"),
+            ChartKind::Gauges => lang.tr("Gauge"),
+            ChartKind::Timeline => lang.tr("Timeline"),
         }
     }
 
@@ -172,6 +177,15 @@ mod tests {
             assert_eq!(kind.label(), label);
             assert_eq!(kind.file_name(), file);
         }
+    }
+
+    #[test]
+    fn chart_kind_labels_follow_language() {
+        assert_eq!(ChartKind::Rtt.label_for(Lang::En), "RTT lanes");
+        assert_eq!(ChartKind::Bars.label_for(Lang::En), "RTT bars");
+        assert_eq!(ChartKind::Detail.label_for(Lang::En), "Detail line");
+        assert_eq!(ChartKind::Timeline.label_for(Lang::En), "Timeline");
+        assert_eq!(ChartKind::Rtt.label_for(Lang::It), "Corsie RTT");
     }
 
     #[test]

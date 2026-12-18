@@ -456,7 +456,7 @@ Ogni hop tiene 3600 campioni, la finestra della timeline è di 600 secondi e il 
 - Nessun plugin, nessuna mappa, nessun GeoIP.
 - La riscrittura non è una sostituzione completa del pingnoo originale.
 - Il file di sessione non è mascherato (vedi sopra).
-- L'interfaccia è solo in italiano; questa è la sua traduzione inglese nel README, non nell'app.
+- Lingua dell'interfaccia: italiano e inglese, si sceglie con le bandierine in alto a destra; al primo avvio è italiano e la scelta resta salvata.
 
 </details>
 
@@ -480,7 +480,6 @@ Ogni hop tiene 3600 campioni, la finestra della timeline è di 600 secondi e il 
 - Probabile porting per Android (APK).
 - Plugin
 - Mappa e GeoIP
-- Lingua dell'interfaccia: italiano e inglese selezionabili dalle impostazioni
 
 ## Licenza
 

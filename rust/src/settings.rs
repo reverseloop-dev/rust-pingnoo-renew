@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Lang;
 use crate::theme::Theme;
 
 /// Preferenze utente; i campi mancanti in un JSON vecchio tornano al default.
@@ -13,6 +14,8 @@ use crate::theme::Theme;
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
+    /// Lingua dell'interfaccia; predefinita l'italiano.
+    pub lang: Lang,
     pub interval: String,
     pub rtt_warn_ms: f64,
     pub rtt_bad_ms: f64,
@@ -36,6 +39,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
+            lang: Lang::It,
             interval: "2.5s".into(),
             rtt_warn_ms: 30.0,
             rtt_bad_ms: 100.0,
@@ -167,6 +171,28 @@ mod tests {
     }
 
     #[test]
+    fn language_defaults_to_italian_and_roundtrips() {
+        assert_eq!(Settings::default().lang, Lang::It);
+
+        let dir = tmp("lang");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("settings.json");
+
+        fs::write(&path, r#"{"interval":"750ms"}"#).expect("write");
+        assert_eq!(load_from(&path).lang, Lang::It);
+
+        fs::write(&path, r#"{"lang":"en"}"#).expect("write");
+        let loaded = load_from(&path);
+        assert_eq!(loaded.lang, Lang::En);
+        assert_eq!(loaded.interval, Settings::default().interval);
+
+        save_to(&path, &loaded).expect("save");
+        assert_eq!(load_from(&path).lang, Lang::En);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn partial_json_keeps_defaults_for_missing_fields() {
         let dir = tmp("partial");
         let _ = fs::remove_dir_all(&dir);
@@ -190,6 +216,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(tmp("roundtrip"));
         let custom = Settings {
             theme: Theme::Yellow,
+            lang: Lang::En,
             interval: "750ms".into(),
             rtt_warn_ms: 12.5,
             rtt_bad_ms: 42.0,

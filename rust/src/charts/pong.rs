@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use crate::i18n::Lang;
 use crate::model::HopData;
 use crate::theme::Palette;
 
@@ -208,6 +209,18 @@ impl Pong {
     }
 
     pub fn draw(&self, ui: &mut egui::Ui, palette: &Palette, th: &Thresholds, labels: &[String]) {
+        self.draw_lang(ui, palette, th, labels, Lang::It);
+    }
+
+    /// Come [`Self::draw`], con i testi nella lingua indicata.
+    pub fn draw_lang(
+        &self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        th: &Thresholds,
+        labels: &[String],
+        lang: Lang,
+    ) {
         use egui::{Align2, Color32, FontId, Pos2, Stroke};
 
         let avail = ui.available_size();
@@ -295,7 +308,7 @@ impl Pong {
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "nessun hop da mostrare",
+                lang.tr("nessun hop da mostrare"),
                 FontId::proportional(13.0),
                 palette.muted,
             );
@@ -316,7 +329,12 @@ impl Pong {
             let elapsed = line.born.elapsed().as_secs_f32();
             let natural = rect.right() - elapsed * LOG_SPEED;
             let x_right = natural.min(cursor);
-            let width = line.text.chars().count() as f32 * 7.2;
+            let text = if lang.is_it() {
+                line.text.clone()
+            } else {
+                line.text.replace(" · perso", " · lost")
+            };
+            let width = text.chars().count() as f32 * 7.2;
             cursor = x_right - width - 18.0;
             let x_left = x_right - width;
             if x_right <= rect.left() || x_left >= rect.right() {
@@ -332,7 +350,7 @@ impl Pong {
             log_painter.text(
                 Pos2::new(x_right, log_y),
                 Align2::RIGHT_TOP,
-                &line.text,
+                &text,
                 FontId::monospace(12.0),
                 color,
             );
@@ -429,7 +447,7 @@ impl Pong {
         painter.text(
             Pos2::new(left_x - 2.0, left_center_y),
             Align2::RIGHT_CENTER,
-            "il mio host",
+            lang.tr("il mio host"),
             FontId::monospace(label_font),
             palette.muted,
         );

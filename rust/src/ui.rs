@@ -15,6 +15,7 @@ use crate::charts::minimap::{self, Minimap};
 use crate::charts::pong::Pong;
 use crate::charts::{bars, Metric, Thresholds};
 use crate::export_png::{self, ChartKind};
+use crate::i18n::Lang;
 use crate::icons::{self, Icon};
 use crate::mask::Masker;
 use crate::model::HopData;
@@ -422,6 +423,7 @@ impl App {
 
         let mut first = Session::new(app.next_id);
         app.next_id += 1;
+        first.set_lang(app.settings.lang);
         if let Some(host) = options.host {
             first.host = host;
         }
@@ -462,6 +464,7 @@ impl App {
         self.sections = Sections::default();
         let mut session = Session::new(self.next_id);
         self.next_id += 1;
+        session.set_lang(self.settings.lang);
         session.interval = self.settings.interval.clone();
         session.http_url = self.settings.http_probe_url.clone();
         session.dns_probe = self.settings.dns_probe;
@@ -498,7 +501,9 @@ impl App {
         self.settings_gen += 1;
         self.settings_draft = self.settings.clone();
         self.regex_text = self.settings.mask_regexes.join("\n");
+        let lang = self.settings.lang;
         for session in &mut self.sessions {
+            session.set_lang(lang);
             session.set_alert_threshold(self.settings.alert_loss_pct);
             session.set_probe_config(
                 self.settings.http_probe_url.clone(),
@@ -629,6 +634,26 @@ impl App {
         }
     }
 
+    fn set_language(&mut self, lang: Lang) {
+        if self.settings.lang == lang {
+            return;
+        }
+        self.settings.lang = lang;
+        self.settings_draft.lang = lang;
+        for session in &mut self.sessions {
+            session.set_lang(lang);
+        }
+        self.export_status = session::translate_status(&self.export_status, lang);
+        if let Err(e) = settings::save(&self.settings) {
+            let msg = if lang.is_it() {
+                format!("impostazioni non salvate: {e}")
+            } else {
+                format!("settings not saved: {e}")
+            };
+            self.set_status(None, &msg);
+        }
+    }
+
     fn open_settings(&mut self) {
         self.settings_draft = self.settings.clone();
         self.regex_text = self.settings.mask_regexes.join("\n");
@@ -666,36 +691,82 @@ impl App {
             Err(TryRecvError::Disconnected) => {
                 self.file_rx = None;
                 self.job_session = None;
-                self.report_export_status(None, "operazione interrotta");
+                let lang = self.settings.lang;
+                let msg = if lang.is_it() {
+                    "operazione interrotta".to_string()
+                } else {
+                    "operation interrupted".to_string()
+                };
+                self.report_export_status(None, &msg);
                 return true;
             }
         };
         self.file_rx = None;
         let target = self.job_session.take();
+        let lang = self.settings.lang;
         match job {
-            FileJob::Csv(Ok(())) => self.report_export_status(target, "CSV esportato"),
-            FileJob::Csv(Err(e)) => {
-                self.report_export_status(target, &format!("export CSV fallito: {e}"))
+            FileJob::Csv(Ok(())) => {
+                let msg = if lang.is_it() {
+                    "CSV esportato"
+                } else {
+                    "CSV exported"
+                };
+                self.report_export_status(target, msg);
             }
-            FileJob::Saved(Ok(())) => self.report_export_status(target, "sessione salvata"),
+            FileJob::Csv(Err(e)) => {
+                let msg = if lang.is_it() {
+                    format!("export CSV fallito: {e}")
+                } else {
+                    format!("CSV export failed: {e}")
+                };
+                self.report_export_status(target, &msg);
+            }
+            FileJob::Saved(Ok(())) => {
+                let msg = if lang.is_it() {
+                    "sessione salvata"
+                } else {
+                    "session saved"
+                };
+                self.report_export_status(target, msg);
+            }
             FileJob::Saved(Err(e)) => {
-                self.report_export_status(target, &format!("salvataggio fallito: {e}"))
+                let msg = if lang.is_it() {
+                    format!("salvataggio fallito: {e}")
+                } else {
+                    format!("save failed: {e}")
+                };
+                self.report_export_status(target, &msg);
             }
             FileJob::Settings(Ok(())) => {}
             FileJob::Settings(Err(e)) => {
-                self.set_status(target, &format!("impostazioni non salvate: {e}"))
+                let msg = if lang.is_it() {
+                    format!("impostazioni non salvate: {e}")
+                } else {
+                    format!("settings not saved: {e}")
+                };
+                self.set_status(target, &msg);
             }
             FileJob::Loaded(Ok(saved)) => {
                 let id = self.next_id;
                 self.next_id += 1;
                 let mut session = Session::from_saved(id, saved);
+                session.set_lang(lang);
                 session.set_alert_threshold(self.settings.alert_loss_pct);
                 self.sessions.push(session);
                 self.active = self.sessions.len() - 1;
-                self.export_status = "sessione caricata".to_string();
+                self.export_status = if lang.is_it() {
+                    "sessione caricata".to_string()
+                } else {
+                    "session loaded".to_string()
+                };
             }
             FileJob::Loaded(Err(e)) => {
-                self.report_export_status(target, &format!("caricamento fallito: {e}"))
+                let msg = if lang.is_it() {
+                    format!("caricamento fallito: {e}")
+                } else {
+                    format!("load failed: {e}")
+                };
+                self.report_export_status(target, &msg);
             }
         }
         true
@@ -766,19 +837,46 @@ impl App {
         cycle: f32,
         shine_color: egui::Color32,
     ) {
+        let lang = self.settings.lang;
         let icon = if self.settings.theme == Theme::Dark {
             Icon::Sun
         } else {
             Icon::Moon
         };
-        if icons::button(ui, icon, "Cambia tema").clicked() {
+        if icons::button(ui, icon, lang.tr("Cambia tema")).clicked() {
             self.settings.theme = match self.settings.theme {
                 Theme::Dark => Theme::Yellow,
                 Theme::Yellow => Theme::Dark,
             };
             self.start_theme_anim();
         }
-        ui.label(self.settings.theme.label());
+        ui.label(lang.tr(self.settings.theme.label()));
+        if icons::flag_button(
+            ui,
+            Lang::En,
+            lang == Lang::En,
+            palette.accent,
+            palette.border,
+            "English",
+        )
+        .clicked()
+        {
+            self.set_language(Lang::En);
+            ui.ctx().request_repaint();
+        }
+        if icons::flag_button(
+            ui,
+            Lang::It,
+            lang == Lang::It,
+            palette.accent,
+            palette.border,
+            "Italiano",
+        )
+        .clicked()
+        {
+            self.set_language(Lang::It);
+            ui.ctx().request_repaint();
+        }
         let credit = egui::RichText::new(CREDIT)
             .italics()
             .color(palette.muted)
@@ -813,10 +911,16 @@ impl App {
 
     /// Avvia o ferma la dashboard web LAN.
     fn toggle_web(&mut self) {
+        let lang = self.settings.lang;
         if let Some(server) = self.web.take() {
             server.stop();
             self.web_tick = None;
-            self.set_status(None, "dashboard web fermata");
+            let msg = if lang.is_it() {
+                "dashboard web fermata"
+            } else {
+                "web dashboard stopped"
+            };
+            self.set_status(None, msg);
             return;
         }
         match web::WebServer::start(8080) {
@@ -826,12 +930,20 @@ impl App {
                 self.web_tick = None;
                 self.set_status(None, &label);
             }
-            Err(e) => self.set_status(None, &format!("dashboard web non avviata: {e}")),
+            Err(e) => {
+                let msg = if lang.is_it() {
+                    format!("dashboard web non avviata: {e}")
+                } else {
+                    format!("web dashboard not started: {e}")
+                };
+                self.set_status(None, &msg);
+            }
         }
     }
 
     fn command_bar(&mut self, ui: &mut egui::Ui, opened: Instant) {
         let palette = self.palette;
+        let lang = self.settings.lang;
         let credit_dark = credit_on_dark(self.settings.theme);
         let shine_color = if self.settings.theme == Theme::Dark {
             SIGNATURE_SHINE_DARK
@@ -853,9 +965,9 @@ impl App {
             let host_response = ui.add(
                 egui::TextEdit::singleline(&mut self.session_mut().host)
                     .desired_width(200.0)
-                    .hint_text("dominio o IP, es. google.it"),
+                    .hint_text(lang.tr("dominio o IP, es. google.it")),
             );
-            ui.label("Intervallo");
+            ui.label(lang.tr("Intervallo"));
             let interval_response = ui.add(
                 egui::TextEdit::singleline(&mut self.session_mut().interval).desired_width(60.0),
             );
@@ -873,7 +985,11 @@ impl App {
             let running = self.session().running;
             let readonly = self.session().readonly;
             let icon = if running { Icon::Pause } else { Icon::Play };
-            let tooltip = if running { "Pausa" } else { "Avvia" };
+            let tooltip = if running {
+                lang.tr("Pausa")
+            } else {
+                lang.tr("Avvia")
+            };
             let enabled = running || !readonly;
             let clicked = ui
                 .add_enabled_ui(enabled, |ui| icons::button(ui, icon, tooltip))
@@ -887,7 +1003,7 @@ impl App {
                 }
             }
 
-            let response = icons::button(ui, Icon::Mask, "Maschera host");
+            let response = icons::button(ui, Icon::Mask, lang.tr("Maschera host"));
             if self.settings.mask_enabled {
                 ui.painter().rect_stroke(
                     response.rect,
@@ -901,10 +1017,10 @@ impl App {
                 self.settings_gen += 1;
             }
 
-            if icons::button(ui, Icon::Export, "Esporta").clicked() {
+            if icons::button(ui, Icon::Export, lang.tr("Esporta")).clicked() {
                 self.show_export = !self.show_export;
             }
-            if icons::button(ui, Icon::Settings, "Impostazioni").clicked() {
+            if icons::button(ui, Icon::Settings, lang.tr("Impostazioni")).clicked() {
                 self.open_settings();
             }
             let online = self.web.is_some();
@@ -921,14 +1037,14 @@ impl App {
             let color = if online { palette.ok } else { palette.bad };
             if ui
                 .add(egui::Button::new(egui::RichText::new(label).color(color)))
-                .on_hover_text("Dashboard web sulla LAN")
+                .on_hover_text(lang.tr("Dashboard web sulla LAN"))
                 .clicked()
             {
                 self.toggle_web();
             }
             if ui
-                .button("Esporta grafici")
-                .on_hover_text("Salva i grafici selezionati come PNG")
+                .button(lang.tr("Esporta grafici"))
+                .on_hover_text(lang.tr("Salva i grafici selezionati come PNG"))
                 .clicked()
             {
                 self.show_png_export = true;
@@ -943,7 +1059,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             let session = self.session();
             let readonly = if session.readonly {
-                " · sola lettura"
+                lang.tr(" · sola lettura")
             } else {
                 ""
             };
@@ -952,13 +1068,18 @@ impl App {
     }
 
     fn tabs(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.lang;
         let names: Vec<String> = self
             .sessions
             .iter()
             .enumerate()
             .map(|(i, s)| {
                 if s.host.is_empty() {
-                    format!("sessione {}", i + 1)
+                    if lang.is_it() {
+                        format!("sessione {}", i + 1)
+                    } else {
+                        format!("session {}", i + 1)
+                    }
                 } else {
                     s.host.clone()
                 }
@@ -1021,7 +1142,7 @@ impl App {
             }
             if ui
                 .small_button("+")
-                .on_hover_text("Nuova sessione")
+                .on_hover_text(lang.tr("Nuova sessione"))
                 .clicked()
             {
                 add = true;
@@ -1074,16 +1195,17 @@ impl App {
 
     /// Tabella hop, senza scroll proprio: scorre con la pagina.
     fn hop_table(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.lang;
         // Righe compatte: il Grid legge la spaziatura prima del contenuto.
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.spacing_mut().button_padding = egui::vec2(4.0, 0.0);
         ui.spacing_mut().interact_size.y = 16.0;
         ui.horizontal(|ui| {
-            ui.label("Cerca");
+            ui.label(lang.tr("Cerca"));
             ui.add(
                 egui::TextEdit::singleline(&mut self.session_mut().search)
                     .desired_width(220.0)
-                    .hint_text("ttl, indirizzo o hostname"),
+                    .hint_text(lang.tr("ttl, indirizzo o hostname")),
             );
         });
 
@@ -1104,17 +1226,7 @@ impl App {
             .striped(true)
             .num_columns(9)
             .show(ui, |ui| {
-                for name in [
-                    "TTL",
-                    "Indirizzo",
-                    "Hostname",
-                    "Loss %",
-                    "Ultimo",
-                    "Min",
-                    "Medio",
-                    "Max",
-                    "Jitter",
-                ] {
+                for name in hop_headers(lang) {
                     ui.strong(name);
                 }
                 ui.end_row();
@@ -1188,13 +1300,14 @@ impl App {
     /// Lista degli hop e pannello Logstalgia, con intestazione collassabile.
     fn hop_section(&mut self, ui: &mut egui::Ui) {
         let palette = self.palette;
-        section_header(ui, &palette, "Hop", &mut self.sections.hops);
+        let lang = self.settings.lang;
+        section_header(ui, &palette, "Hop", &mut self.sections.hops, lang);
         if !self.sections.hops {
             return;
         }
         let width = ui.available_width().max(1.0);
         let table_rows = self.hop_rows();
-        let natural_w = hop_table_natural_width(ui, &table_rows);
+        let natural_w = hop_table_natural_width(ui, &table_rows, lang);
         let (table_w, panel_w) = hop_columns(width, natural_w);
         let body_h = (table_rows.len() as f32 * 23.0 + 56.0).clamp(140.0, 270.0);
         let top = ui.cursor().min;
@@ -1247,23 +1360,24 @@ impl App {
         panel_ui.shrink_clip_rect(panel_rect);
         panel_ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.all_hops, "");
-            ui.label("Tutti gli hop");
+            ui.label(lang.tr("Tutti gli hop"));
             ui.label(
-                egui::RichText::new(
+                egui::RichText::new(lang.tr(
                     "Le palline sono le sonde ping: il colore indica la latenza (verde bassa, gialla media, rossa alta); a destra i trattini sono gli IP, a sinistra il mio host.",
-                )
+                ))
                 .small()
                 .color(palette.muted),
             );
         });
         if has_samples {
-            self.pong.draw(&mut panel_ui, &palette, &th, &labels);
+            self.pong
+                .draw_lang(&mut panel_ui, &palette, &th, &labels, lang);
         } else {
             panel_ui.allocate_ui_with_layout(
                 panel_ui.available_size(),
                 egui::Layout::centered_and_justified(egui::Direction::TopDown),
                 |ui| {
-                    ui.label("Seleziona un hop con risposte");
+                    ui.label(lang.tr("Seleziona un hop con risposte"));
                 },
             );
         }
@@ -1273,15 +1387,24 @@ impl App {
         let Some(progress) = self.session().discovery else {
             return;
         };
+        let lang = self.settings.lang;
         let done = if progress.max_hops == 0 {
             0.0
         } else {
             (f32::from(progress.current_ttl) / f32::from(progress.max_hops)).clamp(0.0, 1.0)
         };
-        ui.label(format!(
-            "Scoperta del percorso: hop {} di {} · {} hop trovati",
-            progress.current_ttl, progress.max_hops, progress.found
-        ));
+        let text = if lang.is_it() {
+            format!(
+                "Scoperta del percorso: hop {} di {} · {} hop trovati",
+                progress.current_ttl, progress.max_hops, progress.found
+            )
+        } else {
+            format!(
+                "Route discovery: hop {} of {} · {} hops found",
+                progress.current_ttl, progress.max_hops, progress.found
+            )
+        };
+        ui.label(text);
         let width = ui.available_width();
         let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 4.0), egui::Sense::hover());
         ui.painter().rect_filled(rect, 2.0, self.palette.grid);
@@ -1367,6 +1490,7 @@ impl App {
     /// Legende, corsie e barre: nessuno scroll proprio, scorrono con la pagina.
     fn chart_sections(&mut self, ui: &mut egui::Ui) {
         let palette = self.palette;
+        let lang = self.settings.lang;
         let th = Thresholds::from(&self.settings);
         let labels = self.hop_labels();
         let mut manual = false;
@@ -1405,9 +1529,9 @@ impl App {
             );
             let mut sel = session.selected;
 
-            section_header(ui, &palette, "Latenza per hop", &mut sections.rtt);
+            section_header(ui, &palette, "Latenza per hop", &mut sections.rtt, lang);
             if sections.rtt {
-                legend(ui, &palette, th.rtt_warn, th.rtt_bad, None);
+                legend(ui, &palette, th.rtt_warn, th.rtt_bad, None, lang);
                 let cols = ((ui.available_width() / 4.0).round() as usize).clamp(50, 600);
                 lanes.update(&session.hops, view, cols, version, *settings_gen);
                 let hover = ui
@@ -1415,7 +1539,7 @@ impl App {
                         egui::vec2(ui.available_width(), heights[1]),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                            lanes.draw(
+                            lanes.draw_lang(
                                 ui,
                                 &palette,
                                 &th,
@@ -1423,6 +1547,7 @@ impl App {
                                 session.selected,
                                 &mut sel,
                                 started,
+                                lang,
                             )
                         },
                     )
@@ -1432,9 +1557,9 @@ impl App {
                 }
             }
 
-            section_header(ui, &palette, "Jitter per hop", &mut sections.jitter);
+            section_header(ui, &palette, "Jitter per hop", &mut sections.jitter, lang);
             if sections.jitter {
-                legend(ui, &palette, th.jitter_warn, th.jitter_bad, None);
+                legend(ui, &palette, th.jitter_warn, th.jitter_bad, None, lang);
                 let cols = ((ui.available_width() / 4.0).round() as usize).clamp(50, 600);
                 jitter_lanes.update(&session.hops, view, cols, version, *settings_gen);
                 let hover = ui
@@ -1442,7 +1567,7 @@ impl App {
                         egui::vec2(ui.available_width(), heights[2]),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                            jitter_lanes.draw(
+                            jitter_lanes.draw_lang(
                                 ui,
                                 &palette,
                                 &th,
@@ -1450,6 +1575,7 @@ impl App {
                                 session.selected,
                                 &mut sel,
                                 started,
+                                lang,
                             )
                         },
                     )
@@ -1459,7 +1585,7 @@ impl App {
                 }
             }
 
-            section_header(ui, &palette, "Barre RTT per hop", &mut sections.bars);
+            section_header(ui, &palette, "Barre RTT per hop", &mut sections.bars, lang);
             if sections.bars {
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), heights[3]),
@@ -1482,11 +1608,13 @@ impl App {
     /// Fascia gauge e linea di dettaglio, in fondo alla pagina.
     fn gauges_section(&mut self, ui: &mut egui::Ui, dt: f32, viewport_height: f32) {
         let palette = self.palette;
+        let lang = self.settings.lang;
         section_header(
             ui,
             &palette,
             "Gauge e linea di dettaglio",
             &mut self.sections.gauges,
+            lang,
         );
         if !self.sections.gauges {
             return;
@@ -1547,10 +1675,11 @@ impl App {
 
     /// Linea di dettaglio dell'hop selezionato, con il selettore della modalità.
     fn detail_panel(&mut self, ui: &mut egui::Ui, band_height: f32) {
+        let lang = self.settings.lang;
         ui.horizontal(|ui| {
-            ui.label("Linea di dettaglio");
-            ui.selectable_value(&mut self.line_mode, LineMode::Wavy, "Ondulata");
-            ui.selectable_value(&mut self.line_mode, LineMode::Corners, "Spigoli");
+            ui.label(lang.tr("Linea di dettaglio"));
+            ui.selectable_value(&mut self.line_mode, LineMode::Wavy, lang.tr("Ondulata"));
+            ui.selectable_value(&mut self.line_mode, LineMode::Corners, lang.tr("Spigoli"));
         });
         let palette = self.palette;
         let session = &self.sessions[self.active];
@@ -1594,6 +1723,7 @@ impl App {
                     (band_height - 70.0).max(60.0),
                     &mut self.detail_cache,
                     &extras,
+                    lang,
                 )
             }
             _ => {
@@ -1603,11 +1733,11 @@ impl App {
                     egui::Layout::centered_and_justified(egui::Direction::TopDown),
                     |ui| {
                         ui.vertical_centered(|ui| {
-                            ui.label("Nessun dato per questo hop");
+                            ui.label(lang.tr("Nessun dato per questo hop"));
                             ui.label(
-                                egui::RichText::new(
+                                egui::RichText::new(lang.tr(
                                     "Seleziona un hop con risposte nella tabella o nelle corsie",
-                                )
+                                ))
                                 .small(),
                             );
                         });
@@ -1618,6 +1748,7 @@ impl App {
     }
 
     fn timeline(&mut self, ui: &mut egui::Ui, dt: f32) {
+        let lang = self.settings.lang;
         let th = Thresholds::from(&self.settings);
         let palette = self.palette;
         let Self {
@@ -1635,33 +1766,33 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("Timeline");
             let Some((lo, hi)) = range else {
-                ui.label("nessun dato");
+                ui.label(lang.tr("nessun dato"));
                 return;
             };
             let mut end = session.window().1;
             let slider = egui::Slider::new(&mut end, lo..=hi)
                 .show_value(false)
-                .text("fine finestra (s)");
+                .text(lang.tr("fine finestra (s)"));
             if ui.add(slider).changed() {
                 session.set_view(end);
             }
             if ui
                 .button(egui::RichText::new("◀").monospace())
-                .on_hover_text("Indietro di 300 s")
+                .on_hover_text(lang.tr("Indietro di 300 s"))
                 .clicked()
             {
                 session.step_view(-VIEW_STEP_S);
             }
             if ui
                 .button(egui::RichText::new("▶").monospace())
-                .on_hover_text("Avanti di 300 s")
+                .on_hover_text(lang.tr("Avanti di 300 s"))
                 .clicked()
             {
                 session.step_view(VIEW_STEP_S);
             }
             if ui
                 .button("Live")
-                .on_hover_text("Torna in tempo reale")
+                .on_hover_text(lang.tr("Torna in tempo reale"))
                 .clicked()
             {
                 session.go_live();
@@ -1699,6 +1830,7 @@ impl App {
     }
 
     fn gauges_panel(&mut self, ui: &mut egui::Ui, dt: f32) {
+        let lang = self.settings.lang;
         let th = Thresholds::from(&self.settings);
         let (loss, rtt, jitter) = {
             let target = self.session().target();
@@ -1722,7 +1854,7 @@ impl App {
                 reversed: false,
             },
             GaugeSpec {
-                label: "RTT medio",
+                label: lang.tr("RTT medio"),
                 unit: "ms",
                 min: 0.0,
                 max: rtt_max,
@@ -1779,8 +1911,7 @@ impl App {
                 .collect();
             for (&(kind, value, _), spec) in extra.iter().zip(&extra_specs) {
                 let idx = extra_gauge_index(kind);
-                gauges_moving |=
-                    self.extra_gauges[idx].step_scaled(value, dt, spec.max - spec.min);
+                gauges_moving |= self.extra_gauges[idx].step_scaled(value, dt, spec.max - spec.min);
             }
             let extra_shown: Vec<f64> = extra
                 .iter()
@@ -1802,8 +1933,7 @@ impl App {
                         .step_scaled(mtu as f64, dt, mtu_spec.max - mtu_spec.min);
             }
             ui.horizontal(|ui| {
-                for ((spec, value), (_, _, name)) in
-                    extra_specs.iter().zip(extra_shown).zip(&extra)
+                for ((spec, value), (_, _, name)) in extra_specs.iter().zip(extra_shown).zip(&extra)
                 {
                     ui.allocate_ui_with_layout(
                         egui::vec2(EXTRA_GAUGE_W, EXTRA_GAUGE_W + 16.0),
@@ -1830,7 +1960,7 @@ impl App {
                                 |ui| gauge::draw(ui, &mtu_spec, value, &palette),
                             );
                             ui.label(
-                                egui::RichText::new("percorso")
+                                egui::RichText::new(lang.tr("percorso"))
                                     .size(10.0)
                                     .color(palette.muted),
                             );
@@ -1847,40 +1977,41 @@ impl App {
             return;
         }
         let invalid: Vec<String> = self.masker.invalid().to_vec();
+        let lang = self.settings.lang;
         let draft = &mut self.settings_draft;
         let mut apply = false;
         let mut cancel = false;
         let response = egui::Modal::new(egui::Id::unique("settings-modal")).show(ctx, |ui| {
             ui.set_width(440.0);
-            ui.heading("Impostazioni");
+            ui.heading(lang.tr("Impostazioni"));
             egui::ScrollArea::vertical().max_height(600.0).show(ui, |ui| {
                 egui::Grid::new("settings-grid")
                     .num_columns(2)
                     .show(ui, |ui| {
-                        ui.label("Tema");
+                        ui.label(lang.tr("Tema"));
                         egui::ComboBox::from_id_salt("theme")
-                            .selected_text(draft.theme.label())
+                            .selected_text(lang.tr(draft.theme.label()))
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(
                                     &mut draft.theme,
                                     Theme::Dark,
-                                    Theme::Dark.label(),
+                                    lang.tr(Theme::Dark.label()),
                                 );
                                 ui.selectable_value(
                                     &mut draft.theme,
                                     Theme::Yellow,
-                                    Theme::Yellow.label(),
+                                    lang.tr(Theme::Yellow.label()),
                                 );
                             });
                         ui.end_row();
 
-                        ui.label("Scala dell'interfaccia");
+                        ui.label(lang.tr("Scala dell'interfaccia"));
                         ui.add(
                             egui::Slider::new(&mut draft.ui_scale, 1.0..=2.0).step_by(0.05),
                         );
                         ui.end_row();
 
-                        ui.label("Intervallo");
+                        ui.label(lang.tr("Intervallo"));
                         ui.add(
                             egui::TextEdit::singleline(&mut draft.interval).desired_width(120.0),
                         );
@@ -1893,7 +2024,7 @@ impl App {
                             ("Jitter bad (ms)", &mut draft.jitter_bad_ms),
                             ("Loss warn (%)", &mut draft.loss_warn_pct),
                             ("Loss bad (%)", &mut draft.loss_bad_pct),
-                            ("Soglia alert (%)", &mut draft.alert_loss_pct),
+                            (lang.tr("Soglia alert (%)"), &mut draft.alert_loss_pct),
                         ] {
                             ui.label(label);
                             ui.add(egui::DragValue::new(value).speed(0.5).range(0.0..=f64::MAX));
@@ -1902,58 +2033,64 @@ impl App {
                     });
 
                 ui.separator();
-                ui.label("Sonde");
-                ui.label("URL sonda HTTP/HTTPS");
+                ui.label(lang.tr("Sonde"));
+                ui.label(lang.tr("URL sonda HTTP/HTTPS"));
                 ui.add(
                     egui::TextEdit::singleline(&mut draft.http_probe_url)
                         .desired_width(260.0)
-                        .hint_text("https://esempio.it/ (vuoto = spenta)"),
+                        .hint_text(lang.tr("https://esempio.it/ (vuoto = spenta)")),
                 );
                 ui.checkbox(
                     &mut draft.dns_probe,
-                    "Sonda DNS (query A del host di sessione)",
+                    lang.tr("Sonda DNS (query A del host di sessione)"),
                 );
 
                 ui.separator();
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut draft.mask_enabled, "Maschera host");
+                    ui.checkbox(&mut draft.mask_enabled, lang.tr("Maschera host"));
                     help_marker(
                         ui,
-                        "Accende il mascheramento su tabella, grafici, report, CSV e appunti. Con la maschera accesa, gli host e gli indirizzi che corrispondono alle regex qui sotto vengono sostituiti da ***. Usala quando devi condividere, stampare o esportare i risultati. Se è spenta, l'IP pubblico qui sotto non ha effetto.",
+                        lang.tr(
+                            "Accende il mascheramento su tabella, grafici, report, CSV e appunti. Con la maschera accesa, gli host e gli indirizzi che corrispondono alle regex qui sotto vengono sostituiti da ***. Usala quando devi condividere, stampare o esportare i risultati. Se è spenta, l'IP pubblico qui sotto non ha effetto.",
+                        ),
                     );
                 });
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut draft.hide_public_ip, "Oscura IP pubblici");
+                    ui.checkbox(&mut draft.hide_public_ip, lang.tr("Oscura IP pubblici"));
                     help_marker(
                         ui,
-                        "Con la maschera accesa, sostituisce da *** anche gli indirizzi IP pubblici del percorso. Restano visibili gli indirizzi di rete locale, di loopback e link-local. Usala quando non vuoi mostrare a terzi gli IP pubblici; se ti basta nascondere solo alcuni host, lasciala spenta e usa le regex.",
+                        lang.tr(
+                            "Con la maschera accesa, sostituisce da *** anche gli indirizzi IP pubblici del percorso. Restano visibili gli indirizzi di rete locale, di loopback e link-local. Usala quando non vuoi mostrare a terzi gli IP pubblici; se ti basta nascondere solo alcuni host, lasciala spenta e usa le regex.",
+                        ),
                     );
                 });
                 ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new(
+                    egui::RichText::new(lang.tr(
                         "Le due opzioni funzionano insieme: la maschera accende il filtro, l'IP pubblico decide se nascondere anche gli indirizzi pubblici. Con la maschera spenta nessun dato viene mascherato.",
-                    )
+                    ))
                     .small(),
                 );
-                ui.label("Regex da mascherare (una per riga)");
+                ui.label(lang.tr("Regex da mascherare (una per riga)"));
                 ui.add(
                     egui::TextEdit::multiline(&mut self.regex_text)
                         .desired_rows(4)
                         .desired_width(f32::INFINITY),
                 );
                 if !invalid.is_empty() {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(0xFF, 0x5C, 0x5C),
-                        format!("Regex non valide: {}", invalid.join(", ")),
-                    );
+                    let text = if lang.is_it() {
+                        format!("Regex non valide: {}", invalid.join(", "))
+                    } else {
+                        format!("Invalid regexes: {}", invalid.join(", "))
+                    };
+                    ui.colored_label(egui::Color32::from_rgb(0xFF, 0x5C, 0x5C), text);
                 }
             });
 
             ui.separator();
             ui.horizontal(|ui| {
-                apply = ui.button("Applica").clicked();
-                cancel = ui.button("Annulla").clicked();
+                apply = ui.button(lang.tr("Applica")).clicked();
+                cancel = ui.button(lang.tr("Annulla")).clicked();
             });
         });
 
@@ -1979,33 +2116,34 @@ impl App {
         if !self.show_export {
             return;
         }
+        let lang = self.settings.lang;
         let mut open = true;
         let mut actions = [false; 4];
         // Un job per volta: niente secondo job che perderebbe l'esito del primo.
         let busy = self.export_busy();
-        egui::Window::new("Esporta")
+        egui::Window::new(lang.tr("Esporta"))
             .open(&mut open)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.label("Percorso del file");
+                ui.label(lang.tr("Percorso del file"));
                 ui.add(egui::TextEdit::singleline(&mut self.export_path).desired_width(360.0));
                 ui.horizontal(|ui| {
                     actions[0] = ui
-                        .add_enabled(!busy, egui::Button::new("Esporta CSV"))
+                        .add_enabled(!busy, egui::Button::new(lang.tr("Esporta CSV")))
                         .clicked();
                     actions[1] = ui
-                        .add_enabled(!busy, egui::Button::new("Copia report"))
+                        .add_enabled(!busy, egui::Button::new(lang.tr("Copia report")))
                         .clicked();
                 });
                 ui.separator();
-                ui.label("Sessione (JSON)");
+                ui.label(lang.tr("Sessione (JSON)"));
                 ui.add(egui::TextEdit::singleline(&mut self.save_path).desired_width(360.0));
                 ui.horizontal(|ui| {
                     actions[2] = ui
-                        .add_enabled(!busy, egui::Button::new("Salva sessione"))
+                        .add_enabled(!busy, egui::Button::new(lang.tr("Salva sessione")))
                         .clicked();
                     actions[3] = ui
-                        .add_enabled(!busy, egui::Button::new("Carica sessione"))
+                        .add_enabled(!busy, egui::Button::new(lang.tr("Carica sessione")))
                         .clicked();
                 });
                 if !self.export_status.is_empty() {
@@ -2020,7 +2158,7 @@ impl App {
         if actions[0] {
             let trimmed = self.export_path.trim().to_string();
             if trimmed.is_empty() {
-                self.report_export_status(None, "percorso CSV vuoto: indica un file");
+                self.report_export_status(None, lang.tr("percorso CSV vuoto: indica un file"));
             } else {
                 let path = PathBuf::from(trimmed);
                 let masker = self.export_masker();
@@ -2031,9 +2169,16 @@ impl App {
         if actions[1] {
             let masker = self.export_masker();
             let text = report::text_report(self.session(), &masker, &self.settings);
-            match copy_report_to_clipboard(ctx, &text) {
-                Ok(()) => self.report_export_status(None, "report copiato negli appunti"),
-                Err(e) => self.report_export_status(None, &format!("copia report fallita: {e}")),
+            match copy_report_to_clipboard(ctx, &text, lang) {
+                Ok(()) => self.report_export_status(None, lang.tr("report copiato negli appunti")),
+                Err(e) => {
+                    let msg = if lang.is_it() {
+                        format!("copia report fallita: {e}")
+                    } else {
+                        format!("copy report failed: {e}")
+                    };
+                    self.report_export_status(None, &msg);
+                }
             }
         }
         if actions[2] {
@@ -2054,21 +2199,22 @@ impl App {
         if !self.show_png_export {
             return;
         }
+        let lang = self.settings.lang;
         let mut open = true;
         let mut save: Option<(Vec<ChartKind>, PathBuf)> = None;
         let range = self.session().range();
         let started = self.session().started_epoch;
         let window = self.session().window();
-        egui::Window::new("Esporta grafici")
+        egui::Window::new(lang.tr("Esporta grafici"))
             .open(&mut open)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.label("Grafici");
+                ui.label(lang.tr("Grafici"));
                 for (i, kind) in ChartKind::ALL.iter().enumerate() {
-                    ui.checkbox(&mut self.png_charts[i], kind.label());
+                    ui.checkbox(&mut self.png_charts[i], kind.label_for(lang));
                 }
                 ui.separator();
-                ui.label("Tempo");
+                ui.label(lang.tr("Tempo"));
                 if let Some((lo, hi)) = range {
                     let hi = hi.max(lo);
                     self.png_range.0 = self.png_range.0.clamp(lo, hi);
@@ -2082,33 +2228,29 @@ impl App {
                     ui.add(
                         egui::Slider::new(&mut self.png_range.0, lo..=hi)
                             .show_value(false)
-                            .text("inizio"),
+                            .text(lang.tr("inizio")),
                     );
                     ui.label(png_time_label(started, self.png_range.0));
                     ui.add(
                         egui::Slider::new(&mut self.png_range.1, lo..=hi)
                             .show_value(false)
-                            .text("fine"),
+                            .text(lang.tr("fine")),
                     );
                     self.png_range.1 = self.png_range.1.max(self.png_range.0);
                     ui.label(png_time_label(started, self.png_range.1));
                 } else {
-                    ui.label("nessun dato nella sessione");
+                    ui.label(lang.tr("nessun dato nella sessione"));
                 }
                 ui.separator();
-                ui.label("Cartella iniziale");
+                ui.label(lang.tr("Cartella iniziale"));
                 ui.add(egui::TextEdit::singleline(&mut self.png_dir).desired_width(360.0));
-                let enabled = png_export_valid(
-                    &self.png_charts,
-                    self.png_range,
-                    range.is_some(),
-                );
+                let enabled = png_export_valid(&self.png_charts, self.png_range, range.is_some());
                 if ui
-                    .add_enabled(enabled, egui::Button::new("Salva PNG"))
+                    .add_enabled(enabled, egui::Button::new(lang.tr("Salva PNG")))
                     .clicked()
                 {
                     let mut dialog = rfd::FileDialog::new()
-                        .set_title("Salva grafici PNG")
+                        .set_title(lang.tr("Salva grafici PNG"))
                         .set_file_name(PNG_EXPORT_FILE);
                     let start_dir = PathBuf::from(self.png_dir.trim());
                     if !self.png_dir.trim().is_empty() {
@@ -2166,6 +2308,7 @@ impl App {
 
     /// Disegna il grafico corrente a schermo pieno e salva lo screenshot del frame prima.
     fn png_export_frame(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let lang = self.settings.lang;
         let palette = export_palette();
         theme::apply(ctx, &palette);
         let Some(exp) = self.png_export.as_mut() else {
@@ -2175,7 +2318,12 @@ impl App {
             let path = exp.path.clone();
             self.png_export = None;
             theme::apply(ctx, &self.palette);
-            self.set_status(None, &format!("grafici esportati in {}", path.display()));
+            let msg = if lang.is_it() {
+                format!("grafici esportati in {}", path.display())
+            } else {
+                format!("charts exported to {}", path.display())
+            };
+            self.set_status(None, &msg);
             return;
         }
         if let Some(image) = exp.shot.as_ref().and_then(|s| s.lock().unwrap().take()) {
@@ -2200,9 +2348,21 @@ impl App {
                 theme::apply(ctx, &self.palette);
                 match result {
                     Ok(()) => {
-                        self.set_status(None, &format!("grafici esportati in {}", path.display()))
+                        let msg = if lang.is_it() {
+                            format!("grafici esportati in {}", path.display())
+                        } else {
+                            format!("charts exported to {}", path.display())
+                        };
+                        self.set_status(None, &msg)
                     }
-                    Err(e) => self.set_status(None, &format!("export PNG fallito: {e}")),
+                    Err(e) => {
+                        let msg = if lang.is_it() {
+                            format!("export PNG fallito: {e}")
+                        } else {
+                            format!("PNG export failed: {e}")
+                        };
+                        self.set_status(None, &msg)
+                    }
                 }
                 return;
             }
@@ -2230,18 +2390,13 @@ impl App {
             )
             .show(ui, |ui| {
                 ui.label(
-                    egui::RichText::new(format!("il mio host -> {}", session.host))
+                    egui::RichText::new(png_host_title(lang, &session.host))
                         .strong()
                         .size(18.0)
                         .color(palette.text),
                 );
                 ui.label(
-                    egui::RichText::new(format!(
-                        "dal {} al {} UTC",
-                        export_png::format_utc(start),
-                        export_png::format_utc(end)
-                    ))
-                    .color(palette.muted),
+                    egui::RichText::new(png_time_title(lang, start, end)).color(palette.muted),
                 );
                 let cols = ((ui.available_width() / 4.0).round() as usize).clamp(50, 600);
                 match kind {
@@ -2253,7 +2408,7 @@ impl App {
                         };
                         let mut lanes = Lanes::new(metric);
                         lanes.update(&session.hops, range, cols, 0, 0);
-                        lanes.draw(
+                        lanes.draw_lang(
                             ui,
                             &palette,
                             &th,
@@ -2261,6 +2416,7 @@ impl App {
                             session.selected,
                             &mut sel,
                             session.started_epoch,
+                            lang,
                         );
                     }
                     ChartKind::Bars => {
@@ -2308,9 +2464,12 @@ impl App {
                                 .samples
                                 .iter()
                                 .map(|s| s.t)
-                                .chain(session.extras.iter().flat_map(|s| {
-                                    s.data.samples.iter().map(|p| p.t)
-                                }))
+                                .chain(
+                                    session
+                                        .extras
+                                        .iter()
+                                        .flat_map(|s| s.data.samples.iter().map(|p| p.t)),
+                                )
                                 .filter(|t| *t >= range.0 && *t <= range.1)
                                 .fold(None, |acc: Option<f64>, t| {
                                     Some(acc.map_or(t, |a| a.max(t)))
@@ -2319,18 +2478,12 @@ impl App {
                             let mut cache = DetailCache::new();
                             cache.set_zoom(default_detail_zoom(&session.host));
                             detail::draw_with_extras(
-                                ui,
-                                hop,
-                                view,
-                                line_mode,
-                                &palette,
-                                height,
-                                &mut cache,
-                                &extras,
+                                ui, hop, view, line_mode, &palette, height, &mut cache, &extras,
+                                lang,
                             );
                         }
                         None => {
-                            ui.label("nessun hop");
+                            ui.label(lang.tr("nessun hop"));
                         }
                     },
                     ChartKind::Gauges => {
@@ -2354,7 +2507,7 @@ impl App {
                                 reversed: false,
                             },
                             GaugeSpec {
-                                label: "RTT medio",
+                                label: lang.tr("RTT medio"),
                                 unit: "ms",
                                 min: 0.0,
                                 max: rtt_max,
@@ -2412,7 +2565,12 @@ impl App {
                                     decimals: 0,
                                     reversed: true,
                                 };
-                                (spec.label.to_string(), spec, mtu as f64, "percorso".to_string())
+                                (
+                                    spec.label.to_string(),
+                                    spec,
+                                    mtu as f64,
+                                    lang.tr("percorso").to_string(),
+                                )
                             }))
                             .collect();
                         if !extra_rows.is_empty() {
@@ -2692,18 +2850,14 @@ fn extra_gauge_values(session: &Session) -> Vec<(ProbeKind, f64, String)> {
     [ProbeKind::Http, ProbeKind::Dns]
         .into_iter()
         .filter_map(|kind| {
-            session
-                .extras
-                .iter()
-                .find(|s| s.kind == kind)
-                .map(|s| {
-                    let ms = if s.data.replies == 0 || s.data.avg < 0.0 {
-                        -1.0
-                    } else {
-                        s.data.avg * 1000.0
-                    };
-                    (kind, ms, probe_display_name(kind, &s.target))
-                })
+            session.extras.iter().find(|s| s.kind == kind).map(|s| {
+                let ms = if s.data.replies == 0 || s.data.avg < 0.0 {
+                    -1.0
+                } else {
+                    s.data.avg * 1000.0
+                };
+                (kind, ms, probe_display_name(kind, &s.target))
+            })
         })
         .collect()
 }
@@ -2815,24 +2969,29 @@ fn pong_hops(all_hops: bool, hops: &[HopData], selected: usize) -> &[HopData] {
     }
 }
 
-/// Larghezza naturale delle colonne della tabella hop (intestazioni + celle).
-fn hop_table_natural_width(ui: &egui::Ui, rows: &[(usize, u16, [String; 9])]) -> f32 {
-    const HEADERS: [&str; 9] = [
+/// Intestazioni della tabella hop nella lingua scelta.
+fn hop_headers(lang: Lang) -> [&'static str; 9] {
+    [
         "TTL",
-        "Indirizzo",
+        lang.tr("Indirizzo"),
         "Hostname",
         "Loss %",
-        "Ultimo",
+        lang.tr("Ultimo"),
         "Min",
-        "Medio",
+        lang.tr("Medio"),
         "Max",
-        "Jitter",
-    ];
+        lang.tr("Jitter"),
+    ]
+}
+
+/// Larghezza naturale delle colonne della tabella hop (intestazioni + celle).
+fn hop_table_natural_width(ui: &egui::Ui, rows: &[(usize, u16, [String; 9])], lang: Lang) -> f32 {
+    let headers = hop_headers(lang);
     let mono = egui::FontId::monospace(15.0);
     let prop = egui::FontId::proportional(15.0);
     let mut widths = [0.0_f32; 9];
     ui.ctx().fonts_mut(|fonts| {
-        for (i, header) in HEADERS.iter().enumerate() {
+        for (i, header) in headers.iter().enumerate() {
             widths[i] = fonts
                 .layout_no_wrap((*header).to_string(), prop.clone(), egui::Color32::WHITE)
                 .size()
@@ -2848,7 +3007,7 @@ fn hop_table_natural_width(ui: &egui::Ui, rows: &[(usize, u16, [String; 9])]) ->
             }
         }
     });
-    let spacing = ui.spacing().item_spacing.x * (HEADERS.len() as f32 - 1.0);
+    let spacing = ui.spacing().item_spacing.x * (headers.len() as f32 - 1.0);
     // Margine extra: l'ultima colonna non deve toccare il bordo del pannello.
     widths.iter().sum::<f32>() + spacing + 56.0
 }
@@ -3020,6 +3179,7 @@ fn web_snapshot(session: &Session, masker: &Masker, settings: &Settings) -> web:
         } else {
             "yellow"
         },
+        lang: settings.lang,
         hops,
         loss_pct,
         rtt_avg_ms,
@@ -3032,7 +3192,7 @@ fn web_snapshot(session: &Session, masker: &Masker, settings: &Settings) -> web:
 }
 
 /// Copia il report negli appunti di sistema; `ctx.copy_text` resta il fallback interno.
-fn copy_report_to_clipboard(ctx: &egui::Context, text: &str) -> Result<(), String> {
+fn copy_report_to_clipboard(ctx: &egui::Context, text: &str, lang: Lang) -> Result<(), String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
@@ -3070,10 +3230,37 @@ fn copy_report_to_clipboard(ctx: &egui::Context, text: &str) -> Result<(), Strin
         }
     }
     Err(if errors.is_empty() {
-        "nessuno strumento clipboard disponibile".to_string()
+        lang.tr("nessuno strumento clipboard disponibile")
+            .to_string()
     } else {
         errors.join("; ")
     })
+}
+
+/// Intestazione host del PNG esportato, nella lingua scelta.
+fn png_host_title(lang: Lang, host: &str) -> String {
+    if lang.is_it() {
+        format!("il mio host -> {host}")
+    } else {
+        format!("my host -> {host}")
+    }
+}
+
+/// Intervallo UTC del PNG esportato, nella lingua scelta.
+fn png_time_title(lang: Lang, start: u64, end: u64) -> String {
+    if lang.is_it() {
+        format!(
+            "dal {} al {} UTC",
+            export_png::format_utc(start),
+            export_png::format_utc(end)
+        )
+    } else {
+        format!(
+            "from {} to {} UTC",
+            export_png::format_utc(start),
+            export_png::format_utc(end)
+        )
+    }
 }
 
 /// Etichetta UTC di un istante in secondi dall'avvio della sessione.
@@ -3224,7 +3411,13 @@ fn section_description(title: &str) -> Option<&'static str> {
     }
 }
 
-fn section_header(ui: &mut egui::Ui, palette: &Palette, title: &str, open: &mut bool) {
+fn section_header(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    title: &'static str,
+    open: &mut bool,
+    lang: Lang,
+) {
     let width = ui.available_width().max(1.0);
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, SECTION_HEADER_H), egui::Sense::click());
@@ -3233,7 +3426,7 @@ fn section_header(ui: &mut egui::Ui, palette: &Palette, title: &str, open: &mut 
             .rect_filled(rect, 3.0, palette.elevated.gamma_multiply(0.6));
     }
     let title_galley = ui.painter().layout_no_wrap(
-        title.to_owned(),
+        lang.tr(title).to_owned(),
         egui::FontId::proportional(15.0),
         palette.text,
     );
@@ -3246,7 +3439,7 @@ fn section_header(ui: &mut egui::Ui, palette: &Palette, title: &str, open: &mut 
     );
     if let Some(desc) = section_description(title) {
         let galley = ui.painter().layout_no_wrap(
-            desc.to_owned(),
+            lang.tr(desc).to_owned(),
             egui::FontId::proportional(11.0),
             palette.muted,
         );
@@ -3285,13 +3478,20 @@ fn section_header(ui: &mut egui::Ui, palette: &Palette, title: &str, open: &mut 
     }
 }
 
-fn legend(ui: &mut egui::Ui, palette: &Palette, warn: f64, bad: f64, title: Option<&str>) {
+fn legend(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    warn: f64,
+    bad: f64,
+    title: Option<&str>,
+    lang: Lang,
+) {
     let labels = legend_labels(warn, bad);
     ui.horizontal(|ui| {
         swatch(ui, palette.ok, &labels[0]);
         swatch(ui, palette.warn, &labels[1]);
         swatch(ui, palette.bad, &labels[2]);
-        lost_swatch(ui, palette.lost, "pacchetto perso");
+        lost_swatch(ui, palette.lost, lang.tr("pacchetto perso"));
         if let Some(title) = title {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(egui::RichText::new(title).strong());
@@ -3362,6 +3562,48 @@ mod tests {
             ..Options::default()
         });
         assert_eq!(app.settings.theme, Theme::Yellow);
+    }
+
+    #[test]
+    fn png_export_titles_follow_language() {
+        assert_eq!(
+            png_host_title(Lang::It, "example.com"),
+            "il mio host -> example.com"
+        );
+        assert_eq!(
+            png_host_title(Lang::En, "example.com"),
+            "my host -> example.com"
+        );
+        assert_eq!(
+            png_time_title(Lang::It, 0, 60),
+            "dal 1970-01-01 00:00:00 al 1970-01-01 00:01:00 UTC"
+        );
+        assert_eq!(
+            png_time_title(Lang::En, 0, 60),
+            "from 1970-01-01 00:00:00 to 1970-01-01 00:01:00 UTC"
+        );
+    }
+
+    #[test]
+    fn app_and_apply_settings_keep_the_saved_language() {
+        let app = App::new(Options {
+            settings: Some(Settings {
+                lang: Lang::En,
+                ..Settings::default()
+            }),
+            ..Options::default()
+        });
+        assert_eq!(app.settings.lang, Lang::En);
+        assert_eq!(app.settings_draft.lang, Lang::En);
+
+        let mut app = App::new(options());
+        assert_eq!(app.settings.lang, Lang::It);
+        app.apply_settings(Settings {
+            lang: Lang::En,
+            ..Settings::default()
+        });
+        assert_eq!(app.settings.lang, Lang::En);
+        assert_eq!(app.settings_draft.lang, Lang::En);
     }
 
     #[test]
@@ -3944,6 +4186,21 @@ mod tests {
         let snap = web_snapshot(&session, &masker, &masked_settings);
         assert_eq!(snap.hops[0].addr, "***");
         assert_eq!(snap.hops[0].hostname, "***");
+    }
+
+    #[test]
+    fn web_snapshot_carries_settings_language() {
+        let mut session = Session::new(10);
+        session.set_lang(Lang::En);
+        session.status = "running (example.com)".into();
+        let settings = Settings {
+            lang: Lang::En,
+            ..Settings::default()
+        };
+        let masker = Masker::new(&[], false);
+        let snap = web_snapshot(&session, &masker, &settings);
+        assert_eq!(snap.lang, Lang::En);
+        assert_eq!(snap.status, "running (example.com)");
     }
 
     #[test]

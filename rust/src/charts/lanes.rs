@@ -6,6 +6,7 @@ use crate::model::HopData;
 use crate::theme::Palette;
 
 use super::{bucketize_metric, rtt_color, Bucket, Metric, Thresholds};
+use crate::i18n::Lang;
 
 /// Hop sotto il puntatore, con il testo del tooltip.
 pub struct Hover {
@@ -90,6 +91,30 @@ impl Lanes {
         selected: usize,
         sel: &mut usize,
         started_epoch: Option<u64>,
+    ) -> Option<Hover> {
+        self.draw_lang(
+            ui,
+            palette,
+            th,
+            labels,
+            selected,
+            sel,
+            started_epoch,
+            Lang::It,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_lang(
+        &self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        th: &Thresholds,
+        labels: &[String],
+        selected: usize,
+        sel: &mut usize,
+        started_epoch: Option<u64>,
+        lang: Lang,
     ) -> Option<Hover> {
         const ROW_H: f32 = 16.0;
         const GAP: f32 = 2.0;
@@ -182,7 +207,7 @@ impl Lanes {
                     if let Some(Some(bucket)) = buckets.get(col) {
                         hover = Some(Hover {
                             row,
-                            text: cell_text(labels, row, bucket, started_epoch),
+                            text: cell_text(labels, row, bucket, started_epoch, lang),
                         });
                     }
                 }
@@ -271,7 +296,13 @@ pub fn clock_utc(epoch_secs: u64) -> String {
     )
 }
 
-fn cell_text(labels: &[String], row: usize, bucket: &Bucket, started_epoch: Option<u64>) -> String {
+fn cell_text(
+    labels: &[String],
+    row: usize,
+    bucket: &Bucket,
+    started_epoch: Option<u64>,
+    lang: Lang,
+) -> String {
     let name = labels.get(row).map_or("hop", String::as_str);
     let values = if bucket.min_ms >= 0.0 {
         format!(
@@ -280,11 +311,12 @@ fn cell_text(labels: &[String], row: usize, bucket: &Bucket, started_epoch: Opti
             super::fmt_ms(bucket.max_ms)
         )
     } else {
-        "perso".to_owned()
+        lang.tr("perso").to_owned()
     };
     let mut text = format!("{name} — {values} · t={:.1} s", bucket.t);
     if bucket.lost {
-        text.push_str(" · pacchetto perso");
+        text.push_str(" · ");
+        text.push_str(lang.tr("pacchetto perso"));
     }
     if let Some(start) = started_epoch {
         let secs = start.saturating_add(bucket.t.round() as u64);

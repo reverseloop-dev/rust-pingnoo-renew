@@ -12,9 +12,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::dns::DnsResolver;
 use crate::engine::{resolve, Command, Engine, Event};
+use crate::i18n::Lang;
 use crate::model::{parse_interval, HopData, PingResult, ResultCode, Sample, MAX_SAMPLES};
 use crate::probe::SocketProbe;
-use crate::probes::{dns_probe, dns_resolver, http_probe, mtu_probe, spawn_extra, ExtraSample, ProbeKind, ProbeSeries};
+use crate::probes::{
+    dns_probe, dns_resolver, http_probe, mtu_probe, spawn_extra, ExtraSample, ProbeKind,
+    ProbeSeries,
+};
 
 /// Width of the plotted history, in seconds.
 pub const WINDOW_S: f64 = 600.0;
@@ -56,6 +60,8 @@ pub struct Session {
     pub host: String,
     pub interval: String,
     pub status: String,
+    /// Lingua dei messaggi di stato generati dalla sessione.
+    pub lang: Lang,
     pub running: bool,
     pub readonly: bool,
     pub hops: Vec<HopData>,
@@ -91,6 +97,7 @@ impl Session {
             host: String::new(),
             interval: "2.5s".to_string(),
             status: String::new(),
+            lang: Lang::It,
             running: false,
             readonly: false,
             hops: Vec::new(),
@@ -119,6 +126,15 @@ impl Session {
         }
     }
 
+    /// Cambia lingua e adatta gli stati noti già mostrati.
+    pub fn set_lang(&mut self, lang: Lang) {
+        if self.lang == lang {
+            return;
+        }
+        self.lang = lang;
+        self.status = translate_status(&self.status, lang);
+    }
+
     pub fn set_alert_threshold(&mut self, pct: f64) {
         self.alert_loss_pct = pct;
     }
@@ -135,7 +151,7 @@ impl Session {
     /// Parse, socket, engine, resolve: un errore finisce in `status` e non avvia nulla.
     pub fn start(&mut self) {
         if self.readonly {
-            self.status = "sessione caricata: sola lettura".to_string();
+            self.status = self.lang.tr("sessione caricata: sola lettura").to_string();
             self.running = false;
             return;
         }
@@ -152,9 +168,15 @@ impl Session {
         let probe = match SocketProbe::new() {
             Ok(probe) => probe,
             Err(e) => {
-                self.status = format!(
-                    "socket ICMP non disponibile ({e}): serve net.ipv4.ping_group_range che copra l'utente; il fallback con socket raw non è implementato"
-                );
+                self.status = if self.lang.is_it() {
+                    format!(
+                        "socket ICMP non disponibile ({e}): serve net.ipv4.ping_group_range che copra l'utente; il fallback con socket raw non è implementato"
+                    )
+                } else {
+                    format!(
+                        "ICMP socket unavailable ({e}): net.ipv4.ping_group_range must cover the user; raw socket fallback is not implemented"
+                    )
+                };
                 return;
             }
         };
@@ -162,7 +184,11 @@ impl Session {
         // Replacing the engine drops the previous command channel, which ends its worker.
         self.engine = Some(Engine::spawn(probe, interval, Duration::from_secs(1)));
         self.running = true;
-        self.status = format!("risoluzione di {}…", self.host);
+        self.status = if self.lang.is_it() {
+            format!("risoluzione di {}…", self.host)
+        } else {
+            format!("resolving {}…", self.host)
+        };
         self.dns.get_or_insert_with(DnsResolver::spawn_default);
         self.started_epoch.get_or_insert_with(now_epoch);
 
@@ -183,7 +209,7 @@ impl Session {
         self.stop_extras();
         self.stop_mtu();
         self.running = false;
-        self.status = "fermo".to_string();
+        self.status = self.lang.tr("fermo").to_string();
     }
 
     fn send(&self, cmd: Command) {
@@ -321,7 +347,11 @@ impl Session {
             Ok(addr) => self.discover(addr),
             Err(e) => {
                 self.running = false;
-                self.status = format!("risoluzione fallita: {e}");
+                self.status = if self.lang.is_it() {
+                    format!("risoluzione fallita: {e}")
+                } else {
+                    format!("resolution failed: {e}")
+                };
             }
         }
         true
@@ -453,7 +483,11 @@ impl Session {
         self.started_epoch = Some(now_epoch());
         // Hops are recreated without hostnames: ask again (the resolver answers from its cache).
         self.dns_requested.clear();
-        self.status = format!("scoperta del percorso verso {addr}…");
+        self.status = if self.lang.is_it() {
+            format!("scoperta del percorso verso {addr}…")
+        } else {
+            format!("discovering route to {addr}…")
+        };
         self.discovery = Some(DiscoveryProgress {
             current_ttl: 1,
             found: 0,
@@ -521,7 +555,7 @@ impl Session {
                 // Hops without an address are not pingable: no targets means nothing to run.
                 if targets == 0 {
                     self.running = false;
-                    self.status = "nessun hop ha risposto".to_string();
+                    self.status = self.lang.tr("nessun hop ha risposto").to_string();
                     return;
                 }
                 self.send(Command::Start);
@@ -529,9 +563,19 @@ impl Session {
                 if let Some(addr) = self.hops.iter().rev().find_map(|h| h.addr) {
                     self.start_mtu(addr);
                 }
-                self.status = format!("in corso ({})", self.host);
+                self.status = if self.lang.is_it() {
+                    format!("in corso ({})", self.host)
+                } else {
+                    format!("running ({})", self.host)
+                };
             }
-            Event::Error(e) => self.status = format!("errore: {e}"),
+            Event::Error(e) => {
+                self.status = if self.lang.is_it() {
+                    format!("errore: {e}")
+                } else {
+                    format!("error: {e}")
+                };
+            }
         }
     }
 
@@ -582,7 +626,7 @@ impl Session {
         session.interval = saved.interval;
         session.started_epoch = Some(saved.started_epoch);
         session.readonly = true;
-        session.status = "sessione caricata".to_string();
+        session.status = session.lang.tr("sessione caricata").to_string();
         session.hops = saved
             .hops
             .iter()
@@ -699,6 +743,85 @@ pub fn read_saved(path: &Path) -> io::Result<SavedSession> {
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
 }
 
+/// Traduce gli stati noti fra italiano e inglese.
+pub(crate) fn translate_status(status: &str, lang: Lang) -> String {
+    if status.is_empty() {
+        return String::new();
+    }
+    const EXACT: [&str; 10] = [
+        "sessione caricata",
+        "sessione caricata: sola lettura",
+        "fermo",
+        "nessun hop ha risposto",
+        "operazione interrotta",
+        "CSV esportato",
+        "sessione salvata",
+        "dashboard web fermata",
+        "percorso CSV vuoto: indica un file",
+        "report copiato negli appunti",
+    ];
+    for key in EXACT {
+        if status == key || status == Lang::En.tr(key) {
+            return lang.tr(key).to_string();
+        }
+    }
+    let patterns: [(&str, &str, &str, &str); 15] = [
+        ("risoluzione di ", "…", "resolving ", "…"),
+        ("risoluzione fallita: ", "", "resolution failed: ", ""),
+        (
+            "scoperta del percorso verso ",
+            "…",
+            "discovering route to ",
+            "…",
+        ),
+        ("in corso (", ")", "running (", ")"),
+        ("errore: ", "", "error: ", ""),
+        (
+            "socket ICMP non disponibile (",
+            "): serve net.ipv4.ping_group_range che copra l'utente; il fallback con socket raw non è implementato",
+            "ICMP socket unavailable (",
+            "): net.ipv4.ping_group_range must cover the user; raw socket fallback is not implemented",
+        ),
+        ("export CSV fallito: ", "", "CSV export failed: ", ""),
+        ("salvataggio fallito: ", "", "save failed: ", ""),
+        ("impostazioni non salvate: ", "", "settings not saved: ", ""),
+        ("caricamento fallito: ", "", "load failed: ", ""),
+        (
+            "dashboard web non avviata: ",
+            "",
+            "web dashboard not started: ",
+            "",
+        ),
+        ("copia report fallita: ", "", "copy report failed: ", ""),
+        ("grafici esportati in ", "", "charts exported to ", ""),
+        ("export PNG fallito: ", "", "PNG export failed: ", ""),
+        (
+            "nessuno strumento clipboard disponibile",
+            "",
+            "no clipboard tool available",
+            "",
+        ),
+    ];
+    for (it_pre, it_suf, en_pre, en_suf) in patterns {
+        let mid = status
+            .strip_prefix(it_pre)
+            .and_then(|s| s.strip_suffix(it_suf))
+            .or_else(|| {
+                status
+                    .strip_prefix(en_pre)
+                    .and_then(|s| s.strip_suffix(en_suf))
+            });
+        if let Some(mid) = mid {
+            return if lang.is_it() {
+                format!("{it_pre}{mid}{it_suf}")
+            } else {
+                format!("{en_pre}{mid}{en_suf}")
+            };
+        }
+    }
+    status.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -706,6 +829,50 @@ mod tests {
     use crate::model::MAX_SAMPLES;
     use std::path::PathBuf;
     use std::time::{Instant, SystemTime};
+
+    #[test]
+    fn session_language_translates_statuses_and_preserves_default_italian() {
+        let mut s = Session::new(1);
+        assert_eq!(s.lang, Lang::It);
+        s.host = "example.com".into();
+        s.running = true;
+        s.on_event(Event::RouteHop { ttl: 1, addr: None });
+        s.on_event(Event::DiscoveryDone);
+        assert_eq!(s.status, "nessun hop ha risposto");
+        s.set_lang(Lang::En);
+        assert_eq!(s.status, "no hop replied");
+
+        s.status = "in corso (example.com)".into();
+        s.set_lang(Lang::It);
+        assert_eq!(s.status, "in corso (example.com)");
+        s.set_lang(Lang::En);
+        assert_eq!(s.status, "running (example.com)");
+
+        let loaded = Session::from_saved(
+            2,
+            SavedSession {
+                host: "example.com".into(),
+                interval: "1s".into(),
+                started_epoch: 0,
+                hops: Vec::new(),
+                probes: Vec::new(),
+            },
+        );
+        assert_eq!(loaded.status, "sessione caricata");
+        let mut loaded = loaded;
+        loaded.set_lang(Lang::En);
+        assert_eq!(loaded.status, "session loaded");
+
+        let mut s = Session::new(3);
+        s.status = "socket ICMP non disponibile (denied): serve net.ipv4.ping_group_range che copra l'utente; il fallback con socket raw non è implementato".into();
+        s.set_lang(Lang::En);
+        assert_eq!(
+            s.status,
+            "ICMP socket unavailable (denied): net.ipv4.ping_group_range must cover the user; raw socket fallback is not implemented"
+        );
+        s.set_lang(Lang::It);
+        assert!(s.status.starts_with("socket ICMP non disponibile (denied)"));
+    }
 
     #[test]
     fn record_result_routes_to_matching_hop() {

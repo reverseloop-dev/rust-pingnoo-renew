@@ -1,5 +1,6 @@
 //! Minimal LAN web dashboard: serves the current snapshot as HTML and JSON.
 
+use crate::i18n::Lang;
 use serde::Serialize;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -15,6 +16,8 @@ pub struct Snapshot {
     pub interval: String,
     pub status: String,
     pub theme: &'static str,
+    #[serde(default)]
+    pub lang: Lang,
     pub hops: Vec<HopRow>,
     pub loss_pct: f64,
     pub rtt_avg_ms: f64,
@@ -35,6 +38,7 @@ impl Default for Snapshot {
             interval: String::new(),
             status: String::new(),
             theme: "dark",
+            lang: Lang::It,
             hops: Vec::new(),
             loss_pct: -1.0,
             rtt_avg_ms: -1.0,
@@ -181,15 +185,21 @@ fn handle_conn(stream: TcpStream, snap: &Arc<Mutex<Snapshot>>) -> std::io::Resul
     }
     let path = line.split_whitespace().nth(1).unwrap_or("/").to_string();
     let mut out = stream;
+    let snap_lang = snap.lock().unwrap_or_else(|e| e.into_inner()).lang;
     let (status, ctype, body, extra) = match path.as_str() {
-        "/" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string(), ""),
+        "/" => (
+            "200 OK",
+            "text/html; charset=utf-8",
+            localized_page(snap_lang),
+            "",
+        ),
         "/snapshot.html" => {
             let json = serde_json::to_string(&*snap.lock().unwrap_or_else(|e| e.into_inner()))
                 .unwrap_or_else(|_| "{}".to_string());
             (
                 "200 OK",
                 "text/html; charset=utf-8",
-                offline_page(&json),
+                offline_page_lang(&json, snap_lang),
                 "Content-Disposition: attachment; filename=\"pingnoo-snapshot-reverseloop_dev.html\"\r\n",
             )
         }
@@ -213,10 +223,33 @@ fn handle_conn(stream: TcpStream, snap: &Arc<Mutex<Snapshot>>) -> std::io::Resul
     out.flush()
 }
 
+/// Dashboard HTML nella lingua scelta; `PAGE` resta la versione italiana.
+fn localized_page(lang: Lang) -> String {
+    if lang.is_it() {
+        return PAGE.to_string();
+    }
+    PAGE.replace("<html lang=\"it\">", "<html lang=\"en\">")
+        .replace("Scarica HTML", "Download HTML")
+        .replace("Perdita", "Loss")
+        .replace("RTT medio ms", "Mean RTT ms")
+        .replace("Dettaglio", "Detail")
+        .replace("Indirizzo", "Address")
+        .replace("Ultimo", "Last")
+        .replace("Medio", "Avg")
+        .replace("Ondulata", "Wavy")
+        .replace("Spigoli", "Corners")
+        .replace("'percorso'", "'path'")
+}
+
 /// Standalone copy of the dashboard with the snapshot embedded; works from file://.
 pub fn offline_page(json: &str) -> String {
+    offline_page_lang(json, Lang::It)
+}
+
+/// Come [`offline_page`], nella lingua indicata.
+pub fn offline_page_lang(json: &str, lang: Lang) -> String {
     let escaped = json.replace('<', "\\u003c");
-    PAGE.replacen("<script>\nconst $ = id =>", &format!("<script>const SNAPSHOT = {escaped};</script>\n<script>\nconst $ = id =>"), 1)
+    localized_page(lang).replacen("<script>\nconst $ = id =>", &format!("<script>const SNAPSHOT = {escaped};</script>\n<script>\nconst $ = id =>"), 1)
         .replacen("poll();\nsetInterval(poll, 1000);", "render(SNAPSHOT);", 1)
         .replacen("const PRINT_MODE = false;", "const PRINT_MODE = true;", 1)
         .replacen("</head>", "<style>\nbody { background: #fff; color: #111; }\n.meta { color: #555; }\n.gauge .label { color: #555; }\n.gauge text { fill: #111; }\n.gauge svg line { stroke: #111; }\n.gauge svg circle { fill: #111; }\n.gauge svg path[stroke=\"#1e2430\"] { stroke: #ddd; }\n.detail h2 { color: #555; }\n.detail svg { background: #fff; }\n.detail text { fill: #555; }\n.detail svg line { stroke: #ddd; }\n.detail svg path[stroke=\"#4fc3f7\"] { stroke: #1565c0; }\n.legend { color:#555; } .gauge .target { color:#555; }\n.zoom button { background: #fff; color: #333; border-color: #ccc; }\n.zoom button.active { background: #1565c0; color: #fff; border-color: #1565c0; }\nth, td { border-bottom-color: #ddd; }\nth { color: #333; }\n</style>\n</head>", 1)
@@ -631,6 +664,7 @@ mod tests {
             interval: "1s".into(),
             status: "attivo".into(),
             theme: "dark",
+            lang: Lang::It,
             hops: vec![HopRow {
                 ttl: 1,
                 addr: "192.168.1.1".into(),
@@ -734,7 +768,10 @@ mod tests {
     #[test]
     fn page_auto_zooms_domains_to_1000_until_user_clicks() {
         assert!(PAGE.contains("let zoomUser = false;"), "missing zoomUser");
-        assert!(PAGE.contains("zoomUser = true;"), "click does not mark zoomUser");
+        assert!(
+            PAGE.contains("zoomUser = true;"),
+            "click does not mark zoomUser"
+        );
         assert!(
             PAGE.contains("ymax = ip ? 100 : 1000;"),
             "missing 1000 default for domains"
@@ -821,12 +858,85 @@ mod tests {
     fn offline_page_uses_print_mode_and_dashes() {
         let page = offline_page("{}");
         assert!(page.contains("PRINT_MODE = true"), "no print mode");
-        assert!(!page.contains("PRINT_MODE = false"), "print mode not replaced");
+        assert!(
+            !page.contains("PRINT_MODE = false"),
+            "print mode not replaced"
+        );
         assert!(page.contains("stroke-dasharray"), "no dasharray");
         assert!(
             page.contains(".legend { color:#555; }"),
             "no print legend color"
         );
+    }
+
+    #[test]
+    fn english_page_and_offline_snapshot_use_english_labels() {
+        let mut snap = sample_snapshot();
+        snap.lang = Lang::En;
+        let page = localized_page(snap.lang);
+        for needle in [
+            "Loss %",
+            "Mean RTT ms",
+            "Download HTML",
+            ">Wavy</button>",
+            ">Corners</button>",
+            ">Detail</h2>",
+            "<th>Address</th>",
+            "<th>Loss</th>",
+            "id=\"detail-title\"",
+        ] {
+            assert!(page.contains(needle), "missing English {needle}");
+        }
+        assert!(!page.contains("Perdita"), "Italian Perdita left in EN page");
+        assert!(!page.contains("Ondulata"), "Italian mode left in EN page");
+        assert!(
+            !page.contains("Scarica HTML"),
+            "Italian download left in EN page"
+        );
+
+        let html = offline_page_lang(r#"{"host":"example.test"}"#, Lang::En);
+        assert!(html.contains("const SNAPSHOT ="), "no embedded snapshot");
+        assert!(html.contains("Loss %"), "offline EN labels missing");
+        assert!(html.contains("Download HTML"), "offline EN link missing");
+        for italian in [
+            "Perdita",
+            "Dettaglio",
+            "Indirizzo",
+            "Ultimo",
+            "Medio",
+            "Ondulata",
+            "Spigoli",
+            "Scarica HTML",
+            "'percorso'",
+        ] {
+            assert!(!html.contains(italian), "Italian {italian} left in EN HTML");
+        }
+        // Default helper stays Italian.
+        assert!(offline_page("{}").contains("Perdita"));
+    }
+
+    #[test]
+    fn server_serves_english_dashboard_and_snapshot() {
+        let srv = WebServer::start(0).expect("start");
+        let addr = srv.addr();
+        let mut snap = sample_snapshot();
+        snap.lang = Lang::En;
+        srv.update(snap);
+        for (path, needle) in [("/", "Loss %"), ("/snapshot.html", "Download HTML")] {
+            let mut stream = TcpStream::connect(addr).expect("connect");
+            stream
+                .write_all(
+                    format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                )
+                .unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            assert!(resp.contains("200 OK"), "{resp}");
+            assert!(resp.contains(needle), "{path} missing {needle}");
+            assert!(!resp.contains("Perdita"), "{path} still Italian");
+        }
+        srv.stop();
     }
 
     #[test]
@@ -842,7 +952,10 @@ mod tests {
         assert!(PAGE.contains("saveSnapshot"), "no save handler");
         assert!(PAGE.contains("id=\"snapshot-link\""), "no snapshot link id");
         let offline = offline_page("{}");
-        assert!(offline.contains("showSaveFilePicker"), "offline lost picker");
+        assert!(
+            offline.contains("showSaveFilePicker"),
+            "offline lost picker"
+        );
         assert!(offline.contains("typeof SNAPSHOT"), "offline guard missing");
     }
 

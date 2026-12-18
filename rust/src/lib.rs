@@ -5,6 +5,7 @@ pub mod cli;
 pub mod dns;
 pub mod engine;
 pub mod export_png;
+pub mod i18n;
 pub mod icmp;
 pub mod icons;
 pub mod mask;
